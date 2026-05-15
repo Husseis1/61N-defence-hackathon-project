@@ -1,5 +1,5 @@
 import { useStore } from "../store";
-import type { DataSourceStatus, WeatherImpactFlag } from "@ipb/shared";
+import type { DataSourceStatus, SatellitePass, WeatherImpactFlag } from "@ipb/shared";
 
 export function RightSidebar() {
   const sources = useStore((s) => s.sources);
@@ -9,6 +9,7 @@ export function RightSidebar() {
     <aside className="sidebar right">
       <WeatherPanel />
       <ImpactPanel impacts={weather?.impacts ?? []} />
+      <SatellitePanel />
       <SourcePanel sources={sources} />
     </aside>
   );
@@ -97,6 +98,110 @@ function ImpactPanel({ impacts }: { impacts: WeatherImpactFlag[] }) {
       ))}
     </div>
   );
+}
+
+function SatellitePanel() {
+  const satellite = useStore((s) => s.satellite);
+  if (!satellite) {
+    return (
+      <div className="panel">
+        <h2>Satellite Overpass Windows</h2>
+        <div style={{ fontSize: 12, color: "var(--text-dim)" }}>Loading satellite data…</div>
+      </div>
+    );
+  }
+  if (satellite.passes.length === 0) {
+    return (
+      <div className="panel">
+        <h2>Satellite Overpass Windows</h2>
+        <div style={{ fontSize: 12, color: "var(--text-dim)" }}>No passes predicted in the next 3 days.</div>
+      </div>
+    );
+  }
+  // Group passes by category for operational relevance.
+  const catCounts = new Map<string, number>();
+  for (const p of satellite.passes) {
+    catCounts.set(p.category, (catCounts.get(p.category) ?? 0) + 1);
+  }
+  // Show next upcoming passes sorted chronologically (already sorted from backend).
+  const upcoming = satellite.passes.filter((p) => new Date(p.startUTC) > new Date()).slice(0, 10);
+  const now = new Date();
+  return (
+    <div className="panel">
+      <h2>Satellite Overpass Windows</h2>
+      <div style={{ fontSize: 10, color: "var(--text-dim)", marginBottom: 6 }}>
+        {satellite.passes.length} passes in next 3 days ·{" "}
+        {Array.from(catCounts.entries())
+          .map(([cat, n]) => `${cat}: ${n}`)
+          .join(" · ")}
+      </div>
+      <div style={{ fontSize: 10, color: "var(--accent)", marginBottom: 8 }}>
+        ⚠ Observation windows — forces may be visible from space during these passes
+      </div>
+      {upcoming.map((p, idx) => {
+        const start = new Date(p.startUTC);
+        const hoursUntil = Math.max(0, (start.getTime() - now.getTime()) / 3600000);
+        return (
+          <div
+            key={idx}
+            style={{
+              fontSize: 11,
+              padding: "6px 0",
+              borderBottom: "1px dashed var(--border)",
+            }}
+          >
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+              <span style={{ fontWeight: 600, color: categoryColor(p.category) }}>{p.satName}</span>
+              <span
+                style={{
+                  fontSize: 9,
+                  padding: "1px 5px",
+                  borderRadius: 8,
+                  background: "rgba(255,255,255,0.06)",
+                  color: "var(--text-dim)",
+                }}
+              >
+                {p.category}
+              </span>
+            </div>
+            <div style={{ color: "var(--text-dim)", fontSize: 10, marginTop: 2 }}>
+              {start.toLocaleDateString([], { weekday: "short", month: "short", day: "numeric" })}{" "}
+              {start.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}
+              {" → "}
+              {new Date(p.endUTC).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}
+              {" · "}
+              {p.duration}s · max el {p.maxElevation.toFixed(0)}° {p.maxAzCompass}
+            </div>
+            <div style={{ color: "var(--text-dim)", fontSize: 10 }}>
+              {hoursUntil < 1
+                ? `⚡ in ${Math.round(hoursUntil * 60)} min`
+                : hoursUntil < 24
+                  ? `in ${hoursUntil.toFixed(1)}h`
+                  : `in ${(hoursUntil / 24).toFixed(1)} days`}
+            </div>
+          </div>
+        );
+      })}
+      <div style={{ fontSize: 10, color: "var(--text-dim)", marginTop: 6 }}>
+        Source: N2YO · {new Date(satellite.retrievedAt).toLocaleTimeString()}
+      </div>
+    </div>
+  );
+}
+
+function categoryColor(cat: string): string {
+  switch (cat) {
+    case "Military":
+      return "#ff6b6b";
+    case "Earth Resources":
+      return "#4caf50";
+    case "Weather":
+      return "#4ea1ff";
+    case "Space Station":
+      return "#ffb84a";
+    default:
+      return "var(--text)";
+  }
 }
 
 function SourcePanel({ sources }: { sources: DataSourceStatus[] }) {

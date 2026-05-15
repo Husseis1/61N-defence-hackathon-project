@@ -11,6 +11,7 @@ export function App() {
   const setWeather = useStore((s) => s.setWeather);
   const setLight = useStore((s) => s.setLight);
   const setVessels = useStore((s) => s.setVessels);
+  const setSatellite = useStore((s) => s.setSatellite);
   const setSources = useStore((s) => s.setSources);
   const setLoading = useStore((s) => s.setLoading);
 
@@ -34,6 +35,7 @@ export function App() {
         api.weather(bbox).then(guard((w) => setWeather(w))).catch(() => setWeather(null)),
         api.light(bbox).then(guard((r) => setLight(r.table))).catch(() => {}),
         api.ais(bbox).then(guard((r) => setVessels(r.vessels))).catch(() => {}),
+        api.satellite(bbox).then(guard((s) => setSatellite(s))).catch(() => setSatellite(null)),
       ];
       await Promise.allSettled(tasks);
 
@@ -74,7 +76,7 @@ export function App() {
       window.clearInterval(aisInterval);
       window.clearInterval(statusInterval);
     };
-  }, [region, setOsm, setWeather, setLight, setVessels, setSources, setLoading]);
+  }, [region, setOsm, setWeather, setLight, setVessels, setSatellite, setSources, setLoading]);
 
   return (
     <div className="app">

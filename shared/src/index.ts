@@ -154,3 +154,48 @@ export interface LightTableEntry {
   moonPhase: number; // 0-1
   moonIllumination: number; // 0-1
 }
+
+// ---------- Satellite overpass ----------
+
+/** A single satellite pass over an observer/AO. */
+export interface SatellitePass {
+  satId: number;
+  satName: string;
+  /** Start of pass — ISO timestamp */
+  startUTC: string;
+  /** Max-elevation moment — ISO timestamp */
+  maxUTC: string;
+  /** End of pass — ISO timestamp */
+  endUTC: string;
+  /** Max elevation during this pass (degrees above horizon) */
+  maxElevation: number;
+  startAzimuth: number;
+  startAzCompass: string;
+  maxAzimuth: number;
+  maxAzCompass: string;
+  endAzimuth: number;
+  endAzCompass: string;
+  /** Duration in seconds */
+  duration: number;
+  /** Category label for display (e.g. "Military", "Earth Resources") */
+  category: string;
+}
+
+/** Ground-track position for map display. */
+export interface SatellitePosition {
+  satId: number;
+  satName: string;
+  lat: number;
+  lon: number;
+  alt: number;
+  timestamp: string;
+}
+
+/** Full satellite analysis result from the backend. */
+export interface SatelliteAnalysis {
+  passes: SatellitePass[];
+  positions: SatellitePosition[];
+  observerLat: number;
+  observerLon: number;
+  retrievedAt: string;
+}

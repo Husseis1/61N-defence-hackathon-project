@@ -83,6 +83,11 @@ sourceTracker.register({
   category: "demographics",
 });
 sourceTracker.register({
+  id: "n2yo",
+  name: "N2YO Satellite Tracking",
+  category: "satellite",
+});
+sourceTracker.register({
   id: "openfreemap",
   name: "OpenFreeMap (base tiles)",
   category: "basemap",

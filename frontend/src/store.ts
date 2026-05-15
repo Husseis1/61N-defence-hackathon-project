@@ -4,6 +4,7 @@ import type {
   DataSourceStatus,
   LightTableEntry,
   OsmFeatureCollection,
+  SatelliteAnalysis,
   TargetRegion,
   WeatherAnalysis,
 } from "@ipb/shared";
@@ -15,6 +16,7 @@ export type LayerId =
   | "infrastructure"
   | "landuse"
   | "ais"
+  | "satellites"
   | "terrain3d";
 
 export interface VisibleLayers {
@@ -23,6 +25,7 @@ export interface VisibleLayers {
   infrastructure: boolean;
   landuse: boolean;
   ais: boolean;
+  satellites: boolean;
   terrain3d: boolean;
 }
 
@@ -45,6 +48,9 @@ interface AppState {
   vessels: AisVessel[];
   setVessels: (v: AisVessel[]) => void;
 
+  satellite: SatelliteAnalysis | null;
+  setSatellite: (s: SatelliteAnalysis | null) => void;
+
   sources: DataSourceStatus[];
   setSources: (s: DataSourceStatus[]) => void;
 
@@ -62,6 +68,7 @@ export const useStore = create<AppState>((set) => ({
     infrastructure: true,
     landuse: false,
     ais: true,
+    satellites: true,
     terrain3d: false,
   },
   toggleLayer: (l) =>
@@ -78,6 +85,9 @@ export const useStore = create<AppState>((set) => ({
 
   vessels: [],
   setVessels: (v) => set({ vessels: v }),
+
+  satellite: null,
+  setSatellite: (s) => set({ satellite: s }),
 
   sources: [],
   setSources: (s) => set({ sources: s }),

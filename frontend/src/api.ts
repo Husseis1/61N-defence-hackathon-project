@@ -3,6 +3,7 @@ import type {
   DataSourceStatus,
   LightTableEntry,
   OsmFeatureCollection,
+  SatelliteAnalysis,
   WeatherAnalysis,
   BBox,
 } from "@ipb/shared";
@@ -26,4 +27,6 @@ export const api = {
     getJson<{ table: LightTableEntry[] }>(`/api/light?${bboxQ(bbox)}&days=${days}`),
   ais: (bbox: BBox) =>
     getJson<{ vessels: AisVessel[]; totalCached: number }>(`/api/ais/vessels?${bboxQ(bbox)}`),
+  satellite: (bbox: BBox, days = 3) =>
+    getJson<SatelliteAnalysis>(`/api/satellite/passes?${bboxQ(bbox)}&days=${days}&minEl=10`),
 };

@@ -7,6 +7,7 @@ const LAYERS: { id: LayerId; label: string; group: string }[] = [
   { id: "infrastructure", label: "Key facilities", group: "Infrastructure" },
   { id: "landuse", label: "Land use / cover", group: "Terrain" },
   { id: "ais", label: "Maritime (AIS live)", group: "Maritime" },
+  { id: "satellites", label: "Satellite overpasses", group: "Space" },
   { id: "terrain3d", label: "3D terrain (post-MVP)", group: "Terrain" },
 ];
 
@@ -15,6 +16,7 @@ export function LeftSidebar() {
   const toggleLayer = useStore((s) => s.toggleLayer);
   const osm = useStore((s) => s.osm);
   const vessels = useStore((s) => s.vessels);
+  const satellite = useStore((s) => s.satellite);
 
   const groups = Array.from(new Set(LAYERS.map((l) => l.group)));
 
@@ -67,6 +69,10 @@ export function LeftSidebar() {
         <div className="stat">
           <span className="label">Vessels (live AIS)</span>
           <span className="value">{vessels.length}</span>
+        </div>
+        <div className="stat">
+          <span className="label">Satellite passes</span>
+          <span className="value">{satellite?.passes.length ?? "—"}</span>
         </div>
       </div>
 

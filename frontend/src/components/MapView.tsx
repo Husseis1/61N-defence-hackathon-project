@@ -1,8 +1,9 @@
 import { useEffect, useRef } from "react";
 import maplibregl, { Map as MlMap } from "maplibre-gl";
 import { MapboxOverlay } from "@deck.gl/mapbox";
-import { GeoJsonLayer, IconLayer } from "@deck.gl/layers";
+import { GeoJsonLayer, IconLayer, ScatterplotLayer, PathLayer } from "@deck.gl/layers";
 import type { Feature, FeatureCollection } from "geojson";
+import type { SatellitePosition } from "@ipb/shared";
 import { useStore, REGION_PRESETS } from "../store";
 
 const STYLE_URL = "https://tiles.openfreemap.org/styles/liberty";
@@ -16,6 +17,7 @@ export function MapView() {
   const layers = useStore((s) => s.layers);
   const osm = useStore((s) => s.osm);
   const vessels = useStore((s) => s.vessels);
+  const satellite = useStore((s) => s.satellite);
 
   // Initialize the map once.
   useEffect(() => {
@@ -139,8 +141,57 @@ export function MapView() {
       );
     }
 
+    // Satellite ground-track paths (grouped by satId into path segments).
+    if (layers.satellites && satellite?.positions.length) {
+      const tracksBySat = new Map<number, SatellitePosition[]>();
+      for (const pos of satellite.positions) {
+        let arr = tracksBySat.get(pos.satId);
+        if (!arr) {
+          arr = [];
+          tracksBySat.set(pos.satId, arr);
+        }
+        arr.push(pos);
+      }
+      const paths = Array.from(tracksBySat.entries()).map(([satId, positions]) => ({
+        satId,
+        satName: positions[0].satName,
+        path: positions.map((p) => [p.lon, p.lat]),
+      }));
+      deckLayers.push(
+        new PathLayer({
+          id: "satellite-tracks",
+          data: paths,
+          getPath: (d) => d.path as [number, number][],
+          getColor: (d) => satTrackColor(d.satName),
+          getWidth: 2,
+          widthMinPixels: 2,
+          pickable: true,
+          jointRounded: true,
+          capRounded: true,
+        }),
+      );
+      // Current position dot (first position of each satellite = "now").
+      const currentPositions = Array.from(tracksBySat.values()).map((arr) => arr[0]);
+      deckLayers.push(
+        new ScatterplotLayer({
+          id: "satellite-current-pos",
+          data: currentPositions,
+          getPosition: (d) => [d.lon, d.lat] as [number, number],
+          getFillColor: (d) => satTrackColor(d.satName),
+          getRadius: 6,
+          radiusMinPixels: 5,
+          radiusMaxPixels: 8,
+          pickable: true,
+          stroked: true,
+          getLineColor: [255, 255, 255, 200],
+          getLineWidth: 2,
+          lineWidthMinPixels: 1,
+        }),
+      );
+    }
+
     overlay.setProps({ layers: deckLayers });
-  }, [layers, osm, vessels]);
+  }, [layers, osm, vessels, satellite]);
 
   return <div ref={containerRef} className="map-container" style={{ width: "100%", height: "100%" }} />;
 }
@@ -195,4 +246,13 @@ function landuseColor(p: any): [number, number, number, number] {
   if (p?.landuse === "industrial") return [180, 140, 60, 180];
   if (p?.landuse === "residential") return [220, 180, 140, 180];
   return [160, 160, 160, 160];
+}
+
+function satTrackColor(name: string): [number, number, number, number] {
+  const n = name.toUpperCase();
+  if (n.includes("COSMOS") || n.includes("LACROSSE")) return [255, 100, 100, 220]; // Military = red
+  if (n.includes("SENTINEL")) return [80, 200, 100, 220]; // Earth resources = green
+  if (n.includes("NOAA") || n.includes("METOP")) return [100, 180, 255, 220]; // Weather = blue
+  if (n.includes("ISS") || n.includes("STATION")) return [255, 200, 80, 220]; // ISS = gold
+  return [200, 180, 255, 200]; // Other = lavender
 }
