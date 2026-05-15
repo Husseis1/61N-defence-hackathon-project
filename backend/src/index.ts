@@ -1,0 +1,46 @@
+import { config as loadDotenv } from "dotenv";
+import { fileURLToPath } from "node:url";
+import { dirname, resolve } from "node:path";
+// Load .env from the repo root (one level above backend/).
+const __dirname = dirname(fileURLToPath(import.meta.url));
+loadDotenv({ path: resolve(__dirname, "../../.env") });
+loadDotenv({ path: resolve(__dirname, "../.env"), override: false });
+
+import { serve } from "@hono/node-server";
+import { Hono } from "hono";
+import { cors } from "hono/cors";
+import { logger } from "hono/logger";
+import { registerOsmRoutes } from "./routes/osm.js";
+import { registerWeatherRoutes } from "./routes/weather.js";
+import { registerLightRoutes } from "./routes/light.js";
+import { registerAisRoutes } from "./routes/ais.js";
+import { registerStatusRoutes } from "./routes/status.js";
+
+const app = new Hono();
+
+app.use("*", logger());
+app.use("*", cors({ origin: "*" }));
+
+app.get("/", (c) =>
+  c.json({
+    name: "IPB Automation Backend",
+    version: "0.1.0",
+    status: "ok",
+    endpoints: ["/api/health", "/api/status", "/api/osm", "/api/weather", "/api/light", "/api/ais"],
+  }),
+);
+
+app.get("/api/health", (c) => c.json({ status: "ok", time: new Date().toISOString() }));
+
+registerStatusRoutes(app);
+registerOsmRoutes(app);
+registerWeatherRoutes(app);
+registerLightRoutes(app);
+registerAisRoutes(app);
+
+const port = Number(process.env.PORT ?? 3001);
+serve({ fetch: app.fetch, port }, (info) => {
+  console.log(`[ipb-backend] listening on http://localhost:${info.port}`);
+});
+
+export default app;
