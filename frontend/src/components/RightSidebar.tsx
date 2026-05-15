@@ -1,5 +1,5 @@
 import { useStore } from "../store";
-import type { DataSourceStatus, SatellitePass, WeatherImpactFlag } from "@ipb/shared";
+import type { DataSourceStatus, PopulationAnalysis, SatellitePass, WeatherImpactFlag } from "@ipb/shared";
 
 export function RightSidebar() {
   const sources = useStore((s) => s.sources);
@@ -9,6 +9,7 @@ export function RightSidebar() {
     <aside className="sidebar right">
       <WeatherPanel />
       <ImpactPanel impacts={weather?.impacts ?? []} />
+      <PopulationPanel />
       <SatellitePanel />
       <SourcePanel sources={sources} />
     </aside>
@@ -202,6 +203,75 @@ function categoryColor(cat: string): string {
     default:
       return "var(--text)";
   }
+}
+
+function PopulationPanel() {
+  const population = useStore((s) => s.population);
+  if (!population) {
+    return (
+      <div className="panel">
+        <h2>Population Density</h2>
+        <div style={{ fontSize: 12, color: "var(--text-dim)" }}>Loading population data…</div>
+      </div>
+    );
+  }
+  if (population.places.length === 0) {
+    return (
+      <div className="panel">
+        <h2>Population Density</h2>
+        <div style={{ fontSize: 12, color: "var(--text-dim)" }}>No populated places found in AO.</div>
+      </div>
+    );
+  }
+  const top5 = [...population.places]
+    .sort((a, b) => b.population - a.population)
+    .slice(0, 5);
+  return (
+    <div className="panel">
+      <h2>Population Density</h2>
+      <div className="stat">
+        <span className="label">Total population</span>
+        <span className="value">{population.totalPopulation.toLocaleString()}</span>
+      </div>
+      <div className="stat">
+        <span className="label">Area</span>
+        <span className="value">{population.areaKm2.toLocaleString()} km²</span>
+      </div>
+      <div className="stat">
+        <span className="label">Avg density</span>
+        <span className="value">{population.avgDensityPerKm2} /km²</span>
+      </div>
+      {population.worldpopTotal != null && (
+        <div className="stat">
+          <span className="label">WorldPop estimate</span>
+          <span className="value">{Math.round(population.worldpopTotal).toLocaleString()}</span>
+        </div>
+      )}
+      <div style={{ fontSize: 10, color: "var(--text-dim)", margin: "8px 0 4px" }}>
+        Largest settlements
+      </div>
+      {top5.map((p, i) => (
+        <div
+          key={i}
+          style={{
+            fontSize: 11,
+            padding: "2px 0",
+            display: "flex",
+            justifyContent: "space-between",
+          }}
+        >
+          <span>{p.name}</span>
+          <span style={{ color: "var(--accent)" }}>{p.population.toLocaleString()}</span>
+        </div>
+      ))}
+      <div style={{ fontSize: 10, color: "var(--accent)", marginTop: 8 }}>
+        ⚠ Population centers affect civilian consideration, urban ops planning, logistics
+      </div>
+      <div style={{ fontSize: 10, color: "var(--text-dim)", marginTop: 4 }}>
+        Source: {population.source} · {new Date(population.retrievedAt).toLocaleTimeString()}
+      </div>
+    </div>
+  );
 }
 
 function SourcePanel({ sources }: { sources: DataSourceStatus[] }) {

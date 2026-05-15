@@ -4,6 +4,7 @@ import type {
   DataSourceStatus,
   LightTableEntry,
   OsmFeatureCollection,
+  PopulationAnalysis,
   SatelliteAnalysis,
   TargetRegion,
   WeatherAnalysis,
@@ -17,6 +18,7 @@ export type LayerId =
   | "landuse"
   | "ais"
   | "satellites"
+  | "population"
   | "terrain3d";
 
 export interface VisibleLayers {
@@ -26,6 +28,7 @@ export interface VisibleLayers {
   landuse: boolean;
   ais: boolean;
   satellites: boolean;
+  population: boolean;
   terrain3d: boolean;
 }
 
@@ -51,6 +54,9 @@ interface AppState {
   satellite: SatelliteAnalysis | null;
   setSatellite: (s: SatelliteAnalysis | null) => void;
 
+  population: PopulationAnalysis | null;
+  setPopulation: (p: PopulationAnalysis | null) => void;
+
   sources: DataSourceStatus[];
   setSources: (s: DataSourceStatus[]) => void;
 
@@ -69,6 +75,7 @@ export const useStore = create<AppState>((set) => ({
     landuse: false,
     ais: true,
     satellites: true,
+    population: true,
     terrain3d: false,
   },
   toggleLayer: (l) =>
@@ -88,6 +95,9 @@ export const useStore = create<AppState>((set) => ({
 
   satellite: null,
   setSatellite: (s) => set({ satellite: s }),
+
+  population: null,
+  setPopulation: (p) => set({ population: p }),
 
   sources: [],
   setSources: (s) => set({ sources: s }),

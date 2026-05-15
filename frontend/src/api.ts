@@ -3,6 +3,7 @@ import type {
   DataSourceStatus,
   LightTableEntry,
   OsmFeatureCollection,
+  PopulationAnalysis,
   SatelliteAnalysis,
   WeatherAnalysis,
   BBox,
@@ -29,4 +30,6 @@ export const api = {
     getJson<{ vessels: AisVessel[]; totalCached: number }>(`/api/ais/vessels?${bboxQ(bbox)}`),
   satellite: (bbox: BBox, days = 3) =>
     getJson<SatelliteAnalysis>(`/api/satellite/passes?${bboxQ(bbox)}&days=${days}&minEl=10`),
+  population: (bbox: BBox) =>
+    getJson<PopulationAnalysis>(`/api/population?${bboxQ(bbox)}`),
 };

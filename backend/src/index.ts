@@ -15,6 +15,7 @@ import { registerWeatherRoutes } from "./routes/weather.js";
 import { registerLightRoutes } from "./routes/light.js";
 import { registerAisRoutes } from "./routes/ais.js";
 import { registerSatelliteRoutes } from "./routes/satellite.js";
+import { registerPopulationRoutes } from "./routes/population.js";
 import { registerStatusRoutes } from "./routes/status.js";
 
 const app = new Hono();
@@ -27,7 +28,7 @@ app.get("/", (c) =>
     name: "IPB Automation Backend",
     version: "0.1.0",
     status: "ok",
-    endpoints: ["/api/health", "/api/status", "/api/osm", "/api/weather", "/api/light", "/api/ais", "/api/satellite"],
+    endpoints: ["/api/health", "/api/status", "/api/osm", "/api/weather", "/api/light", "/api/ais", "/api/satellite", "/api/population"],
   }),
 );
 
@@ -39,6 +40,7 @@ registerWeatherRoutes(app);
 registerLightRoutes(app);
 registerAisRoutes(app);
 registerSatelliteRoutes(app);
+registerPopulationRoutes(app);
 
 const port = Number(process.env.PORT ?? 3001);
 serve({ fetch: app.fetch, port }, (info) => {

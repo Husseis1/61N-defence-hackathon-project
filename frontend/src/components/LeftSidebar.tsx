@@ -8,6 +8,7 @@ const LAYERS: { id: LayerId; label: string; group: string }[] = [
   { id: "landuse", label: "Land use / cover", group: "Terrain" },
   { id: "ais", label: "Maritime (AIS live)", group: "Maritime" },
   { id: "satellites", label: "Satellite overpasses", group: "Space" },
+  { id: "population", label: "Population density", group: "Demographics" },
   { id: "terrain3d", label: "3D terrain (post-MVP)", group: "Terrain" },
 ];
 
@@ -17,6 +18,7 @@ export function LeftSidebar() {
   const osm = useStore((s) => s.osm);
   const vessels = useStore((s) => s.vessels);
   const satellite = useStore((s) => s.satellite);
+  const population = useStore((s) => s.population);
 
   const groups = Array.from(new Set(LAYERS.map((l) => l.group)));
 
@@ -73,6 +75,10 @@ export function LeftSidebar() {
         <div className="stat">
           <span className="label">Satellite passes</span>
           <span className="value">{satellite?.passes.length ?? "—"}</span>
+        </div>
+        <div className="stat">
+          <span className="label">Population (est.)</span>
+          <span className="value">{population?.totalPopulation.toLocaleString() ?? "—"}</span>
         </div>
       </div>
 

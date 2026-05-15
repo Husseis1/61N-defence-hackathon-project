@@ -88,6 +88,11 @@ sourceTracker.register({
   category: "satellite",
 });
 sourceTracker.register({
+  id: "worldpop",
+  name: "WorldPop + OSM (population density)",
+  category: "demographics",
+});
+sourceTracker.register({
   id: "openfreemap",
   name: "OpenFreeMap (base tiles)",
   category: "basemap",

@@ -2,8 +2,9 @@ import { useEffect, useRef } from "react";
 import maplibregl, { Map as MlMap } from "maplibre-gl";
 import { MapboxOverlay } from "@deck.gl/mapbox";
 import { GeoJsonLayer, IconLayer, ScatterplotLayer, PathLayer } from "@deck.gl/layers";
+import { HeatmapLayer } from "@deck.gl/aggregation-layers";
 import type { Feature, FeatureCollection } from "geojson";
-import type { SatellitePosition } from "@ipb/shared";
+import type { PopulatedPlace, SatellitePosition } from "@ipb/shared";
 import { useStore, REGION_PRESETS } from "../store";
 
 const STYLE_URL = "https://tiles.openfreemap.org/styles/liberty";
@@ -18,6 +19,7 @@ export function MapView() {
   const osm = useStore((s) => s.osm);
   const vessels = useStore((s) => s.vessels);
   const satellite = useStore((s) => s.satellite);
+  const population = useStore((s) => s.population);
 
   // Initialize the map once.
   useEffect(() => {
@@ -60,6 +62,29 @@ export function MapView() {
     if (!overlay) return;
 
     const deckLayers: any[] = [];
+
+    // Population density heatmap (rendered first = underneath other layers)
+    if (layers.population && population?.places.length) {
+      deckLayers.push(
+        new HeatmapLayer({
+          id: "population-heatmap",
+          data: population.places,
+          getPosition: (d: PopulatedPlace) => [d.lon, d.lat] as [number, number],
+          getWeight: (d: PopulatedPlace) => d.population,
+          radiusPixels: 60,
+          intensity: 1,
+          threshold: 0.05,
+          colorRange: [
+            [255, 255, 178],
+            [254, 204, 92],
+            [253, 141, 60],
+            [240, 59, 32],
+            [189, 0, 38],
+            [128, 0, 38],
+          ],
+        }),
+      );
+    }
 
     if (layers.landuse && osm.landuse) {
       deckLayers.push(
@@ -191,7 +216,7 @@ export function MapView() {
     }
 
     overlay.setProps({ layers: deckLayers });
-  }, [layers, osm, vessels, satellite]);
+  }, [layers, osm, vessels, satellite, population]);
 
   return <div ref={containerRef} className="map-container" style={{ width: "100%", height: "100%" }} />;
 }

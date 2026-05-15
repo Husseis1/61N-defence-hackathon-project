@@ -199,3 +199,25 @@ export interface SatelliteAnalysis {
   observerLon: number;
   retrievedAt: string;
 }
+
+// ---------- Population density ----------
+
+/** A populated place with population data (OSM + estimates). */
+export interface PopulatedPlace {
+  name: string;
+  lat: number;
+  lon: number;
+  population: number;
+  placeType: string;
+}
+
+/** Population density analysis for a bounding box. */
+export interface PopulationAnalysis {
+  places: PopulatedPlace[];
+  totalPopulation: number;
+  areaKm2: number;
+  avgDensityPerKm2: number;
+  worldpopTotal?: number;
+  source: string;
+  retrievedAt: string;
+}
