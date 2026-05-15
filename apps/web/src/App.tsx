@@ -2,8 +2,8 @@ import { useEffect, useMemo, useState } from "react";
 
 import { getAois, getLayers, getSatellites, sendChat } from "./api";
 import { Globe } from "./components/Globe";
-import { LayerPanel } from "./components/LayerPanel";
-import { MissionChat } from "./components/MissionChat";
+import { LeftSidebar } from "./components/LeftSidebar";
+import { RightSidebar } from "./components/RightSidebar";
 import type { AOI, GeoFeature, MissionBrief, MissionPlan, OverpassWindow, SatellitePosition } from "./types";
 
 const defaultLayers = {
@@ -50,15 +50,7 @@ export function App() {
   }
 
   return (
-    <main>
-      <Globe
-        aoi={selectedAoi}
-        layers={layers}
-        satellites={satellites}
-        mapActions={plan?.map_actions ?? []}
-        enabledLayers={enabledLayers}
-      />
-
+    <main className="app-shell">
       <header className="topbar">
         <strong>IPB OSINT</strong>
         <select value={selectedAoiId} onChange={(event) => setSelectedAoiId(event.target.value)}>
@@ -70,7 +62,10 @@ export function App() {
         </select>
       </header>
 
-      <LayerPanel
+      <LeftSidebar
+        brief={brief}
+        plan={plan}
+        onSend={handleSend}
         enabledLayers={enabledLayers}
         nextOverpass={overpasses[0]}
         onToggle={(layerId) =>
@@ -78,7 +73,17 @@ export function App() {
         }
       />
 
-      <MissionChat brief={brief} plan={plan} onSend={handleSend} />
+      <section className="map-stage">
+        <Globe
+          aoi={selectedAoi}
+          layers={layers}
+          satellites={satellites}
+          mapActions={plan?.map_actions ?? []}
+          enabledLayers={enabledLayers}
+        />
+      </section>
+
+      <RightSidebar aoi={selectedAoi} layers={layers} satellites={satellites} overpasses={overpasses} plan={plan} />
     </main>
   );
 }

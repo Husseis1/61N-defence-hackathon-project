@@ -72,7 +72,11 @@ export function Globe({
   useEffect(() => {
     const viewer = viewerRef.current;
     if (!viewer) return;
+    let cancelled = false;
+
     viewer.dataSources.removeAll();
+    viewer.entities.removeAll();
+
     Object.entries(layers).forEach(([layerId, features]) => {
       if (!enabledLayers[layerId] || features.length === 0) return;
       GeoJsonDataSource.load(toCollection(features), {
@@ -80,7 +84,10 @@ export function Globe({
         stroke: Color.fromCssColorString("#22c55e"),
         fill: Color.fromCssColorString("#22c55e").withAlpha(0.18),
         strokeWidth: 3,
-      }).then((dataSource) => viewer.dataSources.add(dataSource));
+      }).then((dataSource) => {
+        if (cancelled || viewer.isDestroyed()) return;
+        viewer.dataSources.add(dataSource);
+      });
     });
     if (enabledLayers.satellites) {
       satellites.forEach((satellite) => {
@@ -125,8 +132,15 @@ export function Globe({
           fill: Color.fromCssColorString("#22c55e").withAlpha(0.2),
           strokeWidth: 4,
         },
-      ).then((dataSource) => viewer.dataSources.add(dataSource));
+      ).then((dataSource) => {
+        if (cancelled || viewer.isDestroyed()) return;
+        viewer.dataSources.add(dataSource);
+      });
     }
+
+    return () => {
+      cancelled = true;
+    };
   }, [layers, satellites, mapActions, enabledLayers]);
 
   return <div className="globe" ref={containerRef} />;

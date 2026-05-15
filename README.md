@@ -1,91 +1,123 @@
-# IPB Automation — 61N Defence Hackathon
+# IPB OSINT MVP
 
-Automated **Intelligence Preparation of the Battlefield** using open-source data.
+Interactive Intelligence Preparation of the Battlefield prototype for the 61N Defence Hackathon.
 
-Given a geographic area and timeframe, the tool retrieves, processes, and
-visualizes operationally relevant open-source data on an interactive map +
-dashboard. Designed for the three Finland target regions (Archipelago Sea,
-North Karelia, Lapland) and generalizable to any AO worldwide.
+## What To Run
 
-## Stack
+Use the MVP applications in `apps/`:
 
-- **Frontend** — React + Vite + TypeScript, MapLibre GL JS v4, deck.gl v9, Zustand
-- **Backend** — Node.js 22, Hono, TypeScript
-- **Shared** — TS workspace package with types & region presets
-- **Base tiles** — OpenFreeMap (no token, no rate limits)
-- **Data sources (MVP)** — OSM Overpass, Open-Meteo, SunCalc, AISStream
-- **Deploy target** — Vercel + Supabase (PostGIS + Edge Functions). No Railway.
-
-## Layout
-
-```
-backend/    Hono API server (REST + AIS WebSocket proxy)
-frontend/   React + MapLibre + deck.gl UI
-shared/     Shared TypeScript types and region presets
-output/     Doctrine extractions and summary
-resources/  Challenge brief and API references
-scripts/    Utilities (PDF -> markdown converter)
+```text
+apps/api/   FastAPI backend
+apps/web/   React + Cesium frontend
 ```
 
-## Quick start
+The repository also contains older top-level `backend/` and `frontend/` folders. They are not the startup path for the current MVP branch.
+
+## Requirements
+
+- Python 3.10+
+- Node.js 20+
+- npm
+
+## Quick Start
+
+### 1. Create local environment config
+
+From the repo root:
 
 ```bash
-# from repo root, in WSL
-source ~/.nvm/nvm.sh && nvm use 22
-
-pnpm install
-pnpm dev          # runs frontend (5173) + backend (3001) in parallel
+cp .env.example .env
 ```
 
-Open http://localhost:5173. The frontend dev server proxies `/api/*` to the backend on port 3001.
+The default file is enough for local startup:
 
-## Environment
-
-Place secrets in `.env` at repo root. The backend loads them via `dotenv`.
-
-```
-API_KEY_MARITIME=...   # AISStream API key (server-side only)
+```env
+VITE_API_BASE_URL=http://localhost:8000
+CESIUM_ION_TOKEN=
+LLM_PROVIDER=heuristic
 ```
 
-`.env` is gitignored. Secrets never reach the browser — AISStream blocks
-direct browser connections, which is why the backend proxies the stream.
+`CESIUM_ION_TOKEN` is optional because the app uses OpenStreetMap imagery by default. `LLM_PROVIDER=heuristic` keeps the mission chat usable without an external model API key.
 
-## What's wired up
+### 2. Start the API
 
-- MapLibre + deck.gl base map with OpenFreeMap tiles
-- Region presets (Archipelago Sea / North Karelia / Lapland), one-click switch
-- OSM Overpass: roads, bridges, key facilities, land use
-- Open-Meteo 5-day forecast with operational threshold flagging (drone wind, visibility, frozen-ground mobility, etc.)
-- SunCalc light & illumination table (BMCT / EECT / moon phase)
-- AISStream live maritime layer (server-proxied)
-- Source transparency panel (live status per data source)
-- Operational impact summaries (not just raw data)
-
-## Roadmap (next)
-
-1. AO polygon drawing tool + custom-area workflow
-2. MML / Väylä Finland-specific integrations (terrain DEM, bridge load capacity)
-3. Mobility / MCOO classification overlay
-4. Chokepoint detection (graph betweenness on road network)
-5. Satellite overpass windows (N2YO once key obtained)
-6. Population density heatmap (deck.gl HeatmapLayer + WorldPop/StatFi)
-
-## Doctrine reference
-
-Built against the IPB process defined in:
-
-- USMC **MCRP 2-10B.1** (July 2023)
-- US Army **ATP 2-01.3** (Jan 2021 C1)
-
-Doctrine extractions and a hackathon-aligned synthesis are in [output/](output/).
-
----
-
-## PDF utility (legacy)
-
-A small Python helper for converting PDFs to Markdown (used to extract the
-doctrine references):
+In terminal 1:
 
 ```bash
-python scripts/convert_pdf.py /path/to/input.pdf /path/to/output_dir
+cd apps/api
+python3 -m venv .venv-api
+source .venv-api/bin/activate
+pip install -r requirements.txt
+uvicorn app.main:app --reload --host 0.0.0.0 --port 8000
 ```
+
+Check:
+
+```text
+http://localhost:8000/health
+```
+
+### 3. Start the web app
+
+In terminal 2:
+
+```bash
+cd apps/web
+npm install
+npm run dev
+```
+
+Open the URL printed by Vite, usually:
+
+```text
+http://localhost:5173
+```
+
+If that port is already busy, Vite automatically chooses the next free port.
+
+## Docker
+
+From the repo root:
+
+```bash
+docker compose up --build
+```
+
+Then open:
+
+```text
+http://localhost:5173
+```
+
+## Useful Commands
+
+Frontend checks:
+
+```bash
+cd apps/web
+npm test
+npm run build
+```
+
+Backend checks:
+
+```bash
+cd apps/api
+source .venv-api/bin/activate
+pytest
+```
+
+## Troubleshooting
+
+- Blank page after switching branches: stop old Vite servers and open the exact URL printed by the current `npm run dev` command.
+- Frontend loads but data is missing: confirm `http://localhost:8000/health` returns `{"status":"ok"}`.
+- `uvicorn: command not found`: activate `apps/api/.venv-api` first.
+- No globe imagery: confirm your browser can reach OpenStreetMap tile servers.
+
+## Current MVP Features
+
+- Cesium globe with AOI layers
+- Finland AOI presets
+- Satellite positions and overpass windows
+- Mission-planning chat flow
+- Heuristic plan generation with map annotations
