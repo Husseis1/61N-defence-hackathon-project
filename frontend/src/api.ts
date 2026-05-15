@@ -1,0 +1,29 @@
+import type {
+  AisVessel,
+  DataSourceStatus,
+  LightTableEntry,
+  OsmFeatureCollection,
+  WeatherAnalysis,
+  BBox,
+} from "@ipb/shared";
+
+const BASE = ""; // proxied via Vite dev server / same-origin in prod
+
+async function getJson<T>(path: string): Promise<T> {
+  const res = await fetch(`${BASE}${path}`);
+  if (!res.ok) throw new Error(`${path} -> HTTP ${res.status}`);
+  return (await res.json()) as T;
+}
+
+const bboxQ = (b: BBox) => `bbox=${b.join(",")}`;
+
+export const api = {
+  status: () => getJson<{ sources: DataSourceStatus[] }>("/api/status"),
+  osm: (layer: "roads" | "bridges" | "infrastructure" | "landuse", bbox: BBox) =>
+    getJson<OsmFeatureCollection>(`/api/osm/${layer}?${bboxQ(bbox)}`),
+  weather: (bbox: BBox) => getJson<WeatherAnalysis>(`/api/weather?${bboxQ(bbox)}`),
+  light: (bbox: BBox, days = 5) =>
+    getJson<{ table: LightTableEntry[] }>(`/api/light?${bboxQ(bbox)}&days=${days}`),
+  ais: (bbox: BBox) =>
+    getJson<{ vessels: AisVessel[]; totalCached: number }>(`/api/ais/vessels?${bboxQ(bbox)}`),
+};
