@@ -8,7 +8,7 @@ const LAYERS: { id: LayerId; label: string; group: string }[] = [
   { id: "roadNetwork", label: "Road network analysis", group: "Infrastructure" },
   { id: "celltowers", label: "Cell towers", group: "Telecom" },
   { id: "landuse", label: "Land use / cover", group: "Terrain" },
-  { id: "buildings", label: "Basemap buildings (3D)", group: "Terrain" },
+  { id: "buildings", label: "3D buildings", group: "Terrain" },
   { id: "ais", label: "Maritime (AIS live)", group: "Maritime" },
   { id: "satellites", label: "Satellite overpasses", group: "Space" },
   { id: "population", label: "Population density", group: "Demographics" },

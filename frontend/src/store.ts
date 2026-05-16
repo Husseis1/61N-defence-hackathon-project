@@ -224,7 +224,13 @@ export const useStore = create<AppState>((set) => ({
 
   mapViewMode: "classic" as MapViewMode,
   toggleMapViewMode: () =>
-    set((s) => ({ mapViewMode: s.mapViewMode === "classic" ? "terrain" : "classic" as MapViewMode })),
+    set((s) => {
+      const enteringTerrain = s.mapViewMode === "classic";
+      return {
+        mapViewMode: enteringTerrain ? "terrain" : "classic" as MapViewMode,
+        layers: enteringTerrain ? { ...s.layers, buildings: true } : s.layers,
+      };
+    }),
 
   osm: {},
   setOsm: (l, fc) => set((s) => ({ osm: { ...s.osm, [l]: fc } })),
