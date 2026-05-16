@@ -83,7 +83,16 @@ async function loadFinlandTowers(): Promise<CellTower[]> {
       throw new Error(`Bulk download failed: HTTP ${res.status} ${res.statusText}`);
     }
 
+    const ct = res.headers.get("content-type") ?? "";
     const compressed = Buffer.from(await res.arrayBuffer());
+
+    // OpenCellID returns 200 with text/html or text/plain for auth errors.
+    // Detect that before gunzip to avoid a confusing "incorrect header check".
+    if (ct.includes("text/html") || ct.includes("text/plain")) {
+      const body = compressed.toString("utf-8").slice(0, 500);
+      throw new Error(`OpenCellID returned non-gzip response (${ct}): ${body}`);
+    }
+
     const csv = gunzipSync(compressed).toString("utf-8");
 
     // CSV columns: radio,mcc,net,area,cell,unit,lon,lat,range,samples,changeable,created,updated,averageSignal
