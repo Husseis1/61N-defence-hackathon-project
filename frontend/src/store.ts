@@ -15,6 +15,7 @@ import type {
   OsmFeatureCollection,
   PopulationAnalysis,
   SatelliteAnalysis,
+  ScenarioPlayback,
   TargetRegion,
   UnitAffiliation,
   UnitEchelon,
@@ -178,6 +179,9 @@ interface AppState {
   toggleUnitsVisible: () => void;
   setUnitPlacementPending: (t: Omit<MilitaryUnit, "id" | "lon" | "lat"> | null) => void;
 
+  scenarioPlayback: ScenarioPlayback | null;
+  setScenarioPlayback: (playback: ScenarioPlayback | null) => void;
+
   /** Set of composite tower keys currently selected by the user. */
   selectedTowerKeys: Set<string>;
   toggleTowerSelection: (key: string) => void;
@@ -270,7 +274,13 @@ export const useStore = create<AppState>((set) => ({
 
   mapViewMode: "classic" as MapViewMode,
   toggleMapViewMode: () =>
-    set((s) => ({ mapViewMode: s.mapViewMode === "classic" ? "terrain" : "classic" as MapViewMode })),
+    set((s) => {
+      const enteringTerrain = s.mapViewMode === "classic";
+      return {
+        mapViewMode: enteringTerrain ? "terrain" : "classic" as MapViewMode,
+        layers: enteringTerrain ? { ...s.layers, buildings: true } : s.layers,
+      };
+    }),
 
   osm: {},
   setOsm: (l, fc) => set((s) => ({ osm: { ...s.osm, [l]: fc } })),
@@ -316,6 +326,9 @@ export const useStore = create<AppState>((set) => ({
   clearUnits: () => set({ units: [] }),
   toggleUnitsVisible: () => set((s) => ({ unitsVisible: !s.unitsVisible })),
   setUnitPlacementPending: (t) => set({ unitPlacementPending: t }),
+
+  scenarioPlayback: null,
+  setScenarioPlayback: (playback) => set({ scenarioPlayback: playback }),
 
   selectedTowerKeys: new Set<string>(),
   toggleTowerSelection: (key) =>

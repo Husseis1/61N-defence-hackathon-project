@@ -1,6 +1,8 @@
 import { config as loadDotenv } from "dotenv";
+import { existsSync, readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { dirname, resolve } from "node:path";
+
 // Load .env from the repo root (one level above backend/).
 const __dirname = dirname(fileURLToPath(import.meta.url));
 loadDotenv({ path: resolve(__dirname, "../../.env") });
@@ -10,7 +12,6 @@ loadDotenv({ path: resolve(__dirname, "../.env"), override: false });
 import { EnvHttpProxyAgent, setGlobalDispatcher } from "undici";
 import { lookup } from "node:dns/promises";
 
-// Propagate http_proxy → HTTPS_PROXY if not set (common in corporate envs)
 const proxyUrl = process.env.HTTPS_PROXY || process.env.https_proxy || process.env.HTTP_PROXY || process.env.http_proxy;
 
 async function setupProxy() {
@@ -32,7 +33,6 @@ async function setupProxy() {
       delete process.env.https_proxy;
     }
   }
-  // Ensure localhost is never proxied
   if (!process.env.NO_PROXY && !process.env.no_proxy) {
     process.env.NO_PROXY = "localhost,127.0.0.1,::1";
   } else {
@@ -47,6 +47,7 @@ async function setupProxy() {
 await setupProxy();
 
 import { serve } from "@hono/node-server";
+import { serveStatic } from "@hono/node-server/serve-static";
 import { Hono } from "hono";
 import { cors } from "hono/cors";
 import { logger } from "hono/logger";
@@ -72,12 +73,12 @@ app.use("*", logger());
 app.use("*", cors({ origin: "*" }));
 app.use("*", compress());
 
-app.get("/", (c) =>
+app.get("/api", (c) =>
   c.json({
     name: "IPB Automation Backend",
     version: "0.1.0",
     status: "ok",
-    endpoints: ["/api/health", "/api/status", "/api/osm", "/api/weather", "/api/light", "/api/ais", "/api/satellite", "/api/population", "/api/mcoo", "/api/digiroad", "/api/chokepoints", "/api/celltowers", "/api/flights"],
+    endpoints: ["/api/health", "/api/status", "/api/osm", "/api/weather", "/api/light", "/api/ais", "/api/satellite", "/api/population", "/api/mcoo", "/api/digiroad", "/api/chokepoints", "/api/celltowers", "/api/flights", "/api/viewshed"],
   }),
 );
 
@@ -98,12 +99,18 @@ registerCellTowerRoutes(app);
 registerViewshedRoutes(app);
 registerFlightRoutes(app);
 
+// Serve bundled frontend (single-binary deployment on Render / Docker)
+const frontendDist = resolve(__dirname, "../../frontend/dist");
+const frontendIndex = resolve(frontendDist, "index.html");
+if (existsSync(frontendIndex)) {
+  const indexHtml = readFileSync(frontendIndex, "utf8");
+  app.use("*", serveStatic({ root: frontendDist }));
+  app.get("*", (c) => c.html(indexHtml));
+}
+
 const port = Number(process.env.PORT ?? 3001);
 serve({ fetch: app.fetch, port }, async (info) => {
   console.log(`[ipb-backend] listening on http://localhost:${info.port}`);
-  // Pre-fetch data for all regions in the background so the frontend
-  // always gets instant responses.  Only hits external APIs on first run
-  // or when the disk cache expires.
   const { warmupCache } = await import("./lib/warmup.js");
   warmupCache().catch((err) => console.error("[warmup] fatal:", err));
 });

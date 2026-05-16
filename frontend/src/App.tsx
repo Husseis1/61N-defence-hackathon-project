@@ -66,8 +66,8 @@ export function App() {
       if (flags.infrastructure) osmLayers.push("infrastructure");
       if (flags.landuse) osmLayers.push("landuse");
       if (flags.waterways) osmLayers.push("waterways");
-      // Roads/bridges/tunnels needed for road network + chokepoints (only if either is enabled)
-      if (flags.roadNetwork || flags.chokepoints) osmLayers.push("roads", "bridges", "tunnels");
+      // Roads/bridges/tunnels needed for road network (chokepoints always load alongside it)
+      if (flags.roadNetwork) osmLayers.push("roads", "bridges", "tunnels");
 
       for (const layer of osmLayers) {
         const key = `osm-${layer}`;
@@ -294,8 +294,13 @@ function Header({ onOpenChat, mobileSidebar, onToggleMobileSidebar }: {
   const region = useStore((s) => s.region);
   const setRegion = useStore((s) => s.setRegion);
   const setActiveBbox = useStore((s) => s.setActiveBbox);
+  const setAnalysisMode = useStore((s) => s.setAnalysisMode);
+  const setCustomAoPolygon = useStore((s) => s.setCustomAoPolygon);
   const triggerAnalysis = useStore((s) => s.triggerAnalysis);
   const loading = useStore((s) => s.loading);
+  const analysisMode = useStore((s) => s.analysisMode);
+  const mapViewMode = useStore((s) => s.mapViewMode);
+  const toggleMapViewMode = useStore((s) => s.toggleMapViewMode);
 
   function selectPreset(id: TargetRegion) {
     const preset = REGION_PRESETS[id];
@@ -317,11 +322,17 @@ function Header({ onOpenChat, mobileSidebar, onToggleMobileSidebar }: {
       <h1>IPB Automation</h1>
       <span className="subtitle">61N Defence Hackathon · open-source operational picture</span>
       {loading && <span className="subtitle" style={{ color: "var(--accent)" }}>loading…</span>}
+      {analysisMode === "custom" && (
+        <span className="subtitle" style={{ color: "var(--accent-2)" }}>Custom AO</span>
+      )}
       <select
         className="region-select"
-        value={region}
-        onChange={(e) => selectPreset(e.target.value as TargetRegion)}
+        value={analysisMode === "custom" ? "" : region}
+        onChange={(e) => {
+          if (e.target.value) selectPreset(e.target.value as TargetRegion);
+        }}
       >
+        {analysisMode === "custom" && <option value="">— Custom AO —</option>}
         {(() => {
           const flags: Record<string, string> = { Finland: "🇫🇮", Estonia: "🇪🇪", Sweden: "🇸🇪", Russia: "🇷🇺", Ukraine: "🇺🇦" };
           const byCountry = new Map<string, typeof REGION_PRESETS[TargetRegion][]>();
@@ -339,6 +350,18 @@ function Header({ onOpenChat, mobileSidebar, onToggleMobileSidebar }: {
           ));
         })()}
       </select>
+      <button
+        className="map-mode-toggle"
+        type="button"
+        title={
+          mapViewMode === "classic"
+            ? "MapLibre 3D: terrain DEM + oblique view (OpenFreeMap)"
+            : "Classic flat map (2D)"
+        }
+        onClick={toggleMapViewMode}
+      >
+        {mapViewMode === "classic" ? "3D terrain" : "Classic map"}
+      </button>
       <button className="chat-launcher" type="button" onClick={onOpenChat}>
         Mission AI
       </button>

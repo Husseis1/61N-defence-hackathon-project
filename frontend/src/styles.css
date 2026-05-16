@@ -141,7 +141,7 @@ body,
 .chat-panel {
   height: 100%;
   display: grid;
-  grid-template-rows: auto minmax(180px, 1fr) auto auto;
+  grid-template-rows: auto minmax(0, 1fr) auto;
   gap: 12px;
   margin-bottom: 0;
   box-shadow: 0 18px 48px rgba(0, 0, 0, 0.36);
@@ -194,6 +194,47 @@ body,
 
 .brief-grid strong {
   font-size: 14px;
+}
+
+.chat-main {
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.chat-history {
+  min-height: 0;
+  display: grid;
+  align-content: start;
+  gap: 8px;
+  flex: 1 1 180px;
+}
+
+.chat-history.collapsed {
+  flex: 0 0 auto;
+}
+
+.chat-history-toggle {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  background: rgba(78, 161, 255, 0.12);
+  color: var(--text);
+  padding: 7px 9px;
+  cursor: pointer;
+}
+
+.chat-history-toggle span {
+  color: var(--text);
+  font-size: 14px;
+}
+
+.chat-history-toggle strong {
+  font-size: 15px;
 }
 
 .messages {
@@ -392,11 +433,107 @@ body,
   padding-top: 10px;
 }
 
+.plan-summary-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 6px;
+}
+
 .plan-summary h3 {
   margin: 0 0 6px;
   font-size: 14px;
   text-transform: uppercase;
   color: var(--text-dim);
+}
+
+.plan-summary-header h3 {
+  margin-bottom: 0;
+}
+
+.plan-summary-header button {
+  min-width: 0;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  background: #d7dce3;
+  color: #1b2433;
+  padding: 6px 9px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.plan-summary-header button:hover {
+  border-color: #eef2f7;
+  background: #e6ebf1;
+}
+
+.playback-controls {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  border-top: 1px solid var(--border);
+  padding-top: 10px;
+}
+
+.playback-controls div {
+  display: grid;
+  gap: 2px;
+}
+
+.playback-controls span {
+  color: var(--text-dim);
+  font-size: 13px;
+}
+
+.playback-controls strong {
+  font-size: 15px;
+}
+
+.playback-controls select {
+  min-width: 164px;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  background: rgba(255, 255, 255, 0.08);
+  color: var(--text);
+  padding: 7px 30px 7px 9px;
+  font: inherit;
+  cursor: pointer;
+}
+
+.playback-controls option {
+  color: #172033;
+}
+
+.playback-controls button {
+  min-width: 0;
+  border: 0;
+  border-radius: 4px;
+  background: var(--accent);
+  color: #fff;
+  padding: 8px 10px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.playback-controls button:disabled {
+  cursor: wait;
+  opacity: 0.65;
+}
+
+.plan-history {
+  display: grid;
+  gap: 10px;
+  min-height: 0;
+  flex: 1 1 auto;
+  overflow-y: auto;
+}
+
+.playback-error {
+  margin: 0;
+  color: #ffb3ad;
+  font-size: 14px;
 }
 
 .plan-summary p {

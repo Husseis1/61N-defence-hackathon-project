@@ -40,7 +40,7 @@ export const REGION_PRESETS: Record<TargetRegion, RegionPreset> = {
     id: "archipelago-sea",
     name: "Archipelago Sea",
     description: "Littoral environment, island chains, maritime chokepoints",
-    center: [21.8, 60.2],
+    center: [21.25, 60.25],
     zoom: 8,
     bbox: [20.5, 59.8, 23.0, 60.8],
     country: "Finland",
@@ -464,6 +464,15 @@ export interface MissionContextSummary {
   populationCenters: string[];
   maritimeContacts: string[];
   upcomingSatellitePasses: string[];
+  mapAnchors?: MapAnchor[];
+}
+
+export interface MapAnchor {
+  id: string;
+  label: string;
+  kind: "population" | "chokepoint";
+  lon: number;
+  lat: number;
 }
 
 export interface MissionPlan {
@@ -471,6 +480,45 @@ export interface MissionPlan {
   recommendedApproach: string[];
   keyRisks: string[];
   dataUsed: string[];
+}
+
+export type ScenarioEntityKind = "friendly" | "civilian" | "support";
+export type ScenarioEntityStatus = "moving" | "holding" | "delayed" | "evacuating";
+
+export interface ScenarioWaypoint {
+  x: number;
+  y: number;
+}
+
+export interface ScenarioEntity {
+  id: string;
+  label: string;
+  kind: ScenarioEntityKind;
+  status: ScenarioEntityStatus;
+  path: ScenarioWaypoint[];
+  startAnchorId?: string;
+  goalAnchorId?: string;
+  startPosition?: {
+    lon: number;
+    lat: number;
+  };
+  goalPosition?: {
+    lon: number;
+    lat: number;
+  };
+}
+
+export interface ScenarioPlayback {
+  title: string;
+  durationSeconds: number;
+  entities: ScenarioEntity[];
+  notes: string[];
+}
+
+export interface ScenarioPlaybackRequest {
+  brief: MissionBrief;
+  context: MissionContextSummary;
+  plan: MissionPlan;
 }
 
 export interface MissionChatRequest {

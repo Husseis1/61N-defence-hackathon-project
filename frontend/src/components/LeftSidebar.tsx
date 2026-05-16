@@ -16,6 +16,7 @@ const LAYERS: { id: LayerId; label: string; group: string }[] = [
   { id: "celltowers", label: "Cell towers", group: "Telecom" },
   { id: "landuse", label: "Land use / cover", group: "Terrain" },
   { id: "waterways", label: "Waterways / rivers", group: "Terrain" },
+  { id: "buildings", label: "3D buildings", group: "Terrain" },
   { id: "ais", label: "Maritime (AIS live)", group: "Maritime" },
   { id: "flights", label: "Flight tracker (OpenSky)", group: "Aviation" },
   { id: "satellites", label: "Satellite overpasses", group: "Space" },
