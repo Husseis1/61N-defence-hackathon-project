@@ -8,7 +8,7 @@ import "@mapbox/mapbox-gl-draw/dist/mapbox-gl-draw.css";
 import * as turf from "@turf/turf";
 import Supercluster from "supercluster";
 import type { Feature, FeatureCollection, Polygon } from "geojson";
-import type { BBox, CellTower, ChokepointEdge, ChokepointNode, DigiroadBridge, DigiroadSegment, McooCell, PopulatedPlace, SatellitePosition, RadioType } from "@ipb/shared";
+import type { AisTrackPoint, AisVessel, BBox, CellTower, ChokepointEdge, ChokepointNode, DigiroadBridge, DigiroadSegment, McooCell, PopulatedPlace, SatellitePosition, RadioType } from "@ipb/shared";
 import { useStore, REGION_PRESETS, towerKey } from "../store";
 import { api } from "../api";
 
@@ -23,6 +23,8 @@ export function MapView() {
   const region = useStore((s) => s.region);
   const layers = useStore((s) => s.layers);
   const satelliteLayers = useStore((s) => s.satelliteLayers);
+  const maritimeLayers = useStore((s) => s.maritimeLayers);
+  const mapSources = useStore((s) => s.mapSources);
   const osm = useStore((s) => s.osm);
   const vessels = useStore((s) => s.vessels);
   const satellite = useStore((s) => s.satellite);
@@ -42,6 +44,7 @@ export function MapView() {
 
   const [mcooZoomOk, setMcooZoomOk] = useState(true);
   const [clusterZoom, setClusterZoom] = useState(8);
+  const [mapZoom, setMapZoom] = useState(REGION_PRESETS[region].zoom);
 
   // Refs for debounced viewport-based MCOO refetch.
   const mcooTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -97,7 +100,7 @@ export function MapView() {
             style: {},
           };
         }
-        return null;
+        return mapTooltip({ object, layer });
       },
     });
     map.addControl(overlay as unknown as maplibregl.IControl);
@@ -154,6 +157,7 @@ export function MapView() {
       setMcooZoomOk(z >= 7);
       zoomRef.current = z;
       setClusterZoom(Math.floor(z));
+      setMapZoom(z);
     });
 
     // ── Viewport-based MCOO refetching ────────────────────────────
@@ -270,7 +274,7 @@ export function MapView() {
         }),
       );
     }
-    if (layers.roads && osm.roads) {
+    if (layers.roads && mapSources.osmRoads && osm.roads) {
       out.push(
         new GeoJsonLayer({
           id: "osm-roads",
@@ -283,7 +287,7 @@ export function MapView() {
         }),
       );
     }
-    if (layers.bridges && osm.bridges) {
+    if (layers.bridges && mapSources.osmBridges && osm.bridges) {
       out.push(
         new GeoJsonLayer({
           id: "osm-bridges",
@@ -295,6 +299,18 @@ export function MapView() {
           getLineWidth: 4,
           lineWidthMinPixels: 3,
           pointRadiusMinPixels: 5,
+          pickable: true,
+        }),
+        new TextLayer({
+          id: "osm-bridge-icons",
+          data: osm.bridges.features,
+          getPosition: (f: Feature) => featureLabelPosition(f),
+          getText: () => "🌉",
+          getSize: 16,
+          sizeMinPixels: 14,
+          sizeMaxPixels: 20,
+          getTextAnchor: "middle",
+          getAlignmentBaseline: "center",
           pickable: true,
         }),
       );
@@ -311,31 +327,106 @@ export function MapView() {
           getLineWidth: 1,
           pickable: true,
         }),
+        new TextLayer({
+          id: "osm-infra-icons",
+          data: osm.infrastructure.features,
+          getPosition: (f: Feature) => featureLabelPosition(f),
+          getText: (f: Feature) => infrastructureEmoji(f.properties),
+          getSize: 18,
+          sizeMinPixels: 16,
+          sizeMaxPixels: 22,
+          getTextAnchor: "middle",
+          getAlignmentBaseline: "center",
+          pickable: true,
+        }),
       );
     }
     return out;
-  }, [layers.landuse, layers.roads, layers.bridges, layers.infrastructure, osm]);
+  }, [
+    layers.landuse,
+    layers.roads,
+    layers.bridges,
+    layers.infrastructure,
+    mapSources.osmRoads,
+    mapSources.osmBridges,
+    osm,
+  ]);
 
   const aisLayer = useMemo(() => {
     if (!(layers.ais && vessels.length > 0)) return [];
+    const trackSegments = vessels.flatMap((vessel) => buildVesselTrackSegments(vessel));
+    const projectedSegments = vessels.flatMap((vessel) => buildProjectedVesselSegments(vessel));
     return [
+      ...(maritimeLayers.path
+        ? [
+            new PathLayer({
+              id: "ais-track-glow",
+              data: trackSegments,
+              getPath: (d) => d.path,
+              getColor: (d) => withAlpha(VESSEL_MARKER_COLOR, trackGlowAlpha(d.fade)),
+              getWidth: 7,
+              widthMinPixels: 5,
+              pickable: false,
+              jointRounded: true,
+              capRounded: true,
+            }),
+            new PathLayer({
+              id: "ais-tracks",
+              data: trackSegments,
+              getPath: (d) => d.path,
+              getColor: (d) => withAlpha(VESSEL_MARKER_COLOR, trackAlpha(d.fade)),
+              getWidth: 2,
+              widthMinPixels: 2,
+              pickable: false,
+              jointRounded: true,
+              capRounded: true,
+            }),
+          ]
+        : []),
+      ...(maritimeLayers.trajectory
+        ? [
+            new PathLayer({
+              id: "ais-projected-trajectory-glow",
+              data: projectedSegments,
+              getPath: (d) => d.path,
+              getColor: (d) => withAlpha(VESSEL_MARKER_COLOR, projectedTrackGlowAlpha(d.fade)),
+              getWidth: 7,
+              widthMinPixels: 5,
+              pickable: false,
+              jointRounded: true,
+              capRounded: true,
+            }),
+            new PathLayer({
+              id: "ais-projected-trajectory",
+              data: projectedSegments,
+              getPath: (d) => d.path,
+              getColor: (d) => withAlpha(VESSEL_MARKER_COLOR, projectedTrackAlpha(d.fade)),
+              getWidth: 2,
+              widthMinPixels: 2,
+              pickable: false,
+              jointRounded: true,
+              capRounded: true,
+            }),
+          ]
+        : []),
       new IconLayer({
-        id: "ais-vessels",
+        id: "ais-vessel-icons",
         data: vessels,
         getPosition: (v) => v.position.geometry.coordinates as [number, number],
-        getSize: 16,
-        getColor: [78, 161, 255, 230],
-        getIcon: () => "marker",
-        iconAtlas:
-          "data:image/svg+xml;utf8," +
-          encodeURIComponent(
-            `<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32"><circle cx="16" cy="16" r="6" fill="white"/></svg>`,
-          ),
-        iconMapping: { marker: { x: 0, y: 0, width: 32, height: 32, mask: true } },
+        getIcon: () => "ship",
+        getColor: (v) => vesselIconColor(v.shipType),
+        getSize: 28,
+        sizeMinPixels: 24,
+        sizeMaxPixels: 34,
+        getAngle: (v) => vesselMarkerAngle(v),
+        iconAtlas: SHIP_ICON_ATLAS,
+        iconMapping: {
+          ship: { x: 0, y: 0, width: 64, height: 64, mask: true },
+        },
         pickable: true,
       }),
     ];
-  }, [layers.ais, vessels]);
+  }, [layers.ais, maritimeLayers.path, maritimeLayers.trajectory, vessels]);
 
   const satLayers = useMemo(() => {
     if (!(layers.satellites && satellite?.positions.length)) return [];
@@ -424,21 +515,23 @@ export function MapView() {
         id: "satellite-marker-halo",
         data: currentPositions,
         getPosition: (d) => [d.lon, d.lat] as [number, number],
-        getFillColor: withAlpha(SATELLITE_MARKER_COLOR, 45),
-        getRadius: 18,
-        radiusMinPixels: 14,
-        radiusMaxPixels: 20,
+        getFillColor: (d) => withAlpha(satelliteMarkerColor(d.satName), 45),
+        getRadius: satelliteHaloSize(mapZoom),
+        radiusUnits: "pixels",
+        radiusMinPixels: satelliteHaloSize(mapZoom),
+        radiusMaxPixels: satelliteHaloSize(mapZoom),
         pickable: false,
       }),
       new IconLayer({
         id: "satellite-current-pos",
         data: currentPositions,
         getPosition: (d) => [d.lon, d.lat] as [number, number],
-        getColor: SATELLITE_MARKER_COLOR,
+        getColor: (d) => satelliteMarkerColor(d.satName),
         getIcon: () => "satellite",
-        getSize: 24,
-        sizeMinPixels: 22,
-        sizeMaxPixels: 28,
+        getSize: satelliteIconSize(mapZoom),
+        sizeUnits: "pixels",
+        sizeMinPixels: satelliteIconSize(mapZoom),
+        sizeMaxPixels: satelliteIconSize(mapZoom),
         iconAtlas: SATELLITE_ICON_ATLAS,
         iconMapping: {
           satellite: { x: 0, y: 0, width: 64, height: 64, mask: true },
@@ -464,12 +557,12 @@ export function MapView() {
         pickable: false,
       }),
     ];
-  }, [layers.satellites, satelliteLayers.path, satelliteLayers.trajectory, satellite]);
+  }, [layers.satellites, satelliteLayers.path, satelliteLayers.trajectory, satellite, mapZoom]);
 
   const digiroadLayers = useMemo(() => {
     if (!(layers.digiroad && digiroad)) return [];
     const out: any[] = [];
-    if (digiroad.segments.length > 0) {
+    if (mapSources.analysisRoads && digiroad.segments.length > 0) {
       out.push(
         new PathLayer({
           id: "digiroad-roads",
@@ -484,7 +577,7 @@ export function MapView() {
         }),
       );
     }
-    if (digiroad.bridges.length > 0) {
+    if (mapSources.analysisBridges && digiroad.bridges.length > 0) {
       out.push(
         new ScatterplotLayer({
           id: "digiroad-bridges",
@@ -503,10 +596,23 @@ export function MapView() {
           getLineWidth: 2,
           lineWidthMinPixels: 1,
         }),
+        new TextLayer({
+          id: "digiroad-bridge-icons",
+          data: digiroad.bridges,
+          getPosition: (d: DigiroadBridge) => [d.lon, d.lat] as [number, number],
+          getText: () => "🌉",
+          getSize: 17,
+          sizeMinPixels: 15,
+          sizeMaxPixels: 21,
+          getTextAnchor: "middle",
+          getAlignmentBaseline: "center",
+          getPixelOffset: [0, -14],
+          pickable: true,
+        }),
       );
     }
     return out;
-  }, [layers.digiroad, digiroad]);
+  }, [layers.digiroad, digiroad, mapSources.analysisRoads, mapSources.analysisBridges]);
 
   const chokepointLayers = useMemo(() => {
     if (!(layers.chokepoints && chokepoints)) return [];
@@ -729,6 +835,126 @@ function mcooResolution(zoom: number, latSpan: number, lonSpan: number): number 
 
 // --- styling helpers ---
 
+function featureLabelPosition(feature: Feature): [number, number] {
+  const geometry = feature.geometry;
+  if (geometry.type === "Point") {
+    return geometry.coordinates as [number, number];
+  }
+  if (geometry.type === "LineString" && geometry.coordinates.length > 0) {
+    return geometry.coordinates[Math.floor(geometry.coordinates.length / 2)] as [number, number];
+  }
+  return [0, 0];
+}
+
+function infrastructureEmoji(properties: Record<string, any> | null): string {
+  if (properties?.amenity === "hospital" || properties?.amenity === "clinic") return "🏥";
+  if (properties?.amenity === "fuel") return "⛽";
+  if (properties?.amenity === "police") return "🚓";
+  if (properties?.amenity === "fire_station") return "🚒";
+  if (properties?.power) return "⚡";
+  if (properties?.aeroway === "aerodrome") return "✈️";
+  if (properties?.man_made === "tower" || properties?.man_made === "mast") return "🗼";
+  if (properties?.man_made === "communications_tower") return "📡";
+  return "📍";
+}
+
+function vesselIconColor(shipType?: number): [number, number, number, number] {
+  void shipType;
+  return VESSEL_MARKER_COLOR;
+}
+
+function mapTooltip({ object, layer }: any) {
+  if (!object || !layer?.id) return null;
+
+  if (layer.id === "osm-infra" || layer.id === "osm-infra-icons") {
+    return tooltip(buildFacilityTooltip(object.properties ?? {}));
+  }
+  if (layer.id === "osm-bridges" || layer.id === "osm-bridge-icons") {
+    return tooltip(buildOsmBridgeTooltip(object.properties ?? {}));
+  }
+  if (layer.id === "digiroad-bridges" || layer.id === "digiroad-bridge-icons") {
+    return tooltip(buildDetailedBridgeTooltip(object as DigiroadBridge));
+  }
+  if (layer.id === "ais-vessels" || layer.id === "ais-vessel-icons") {
+    return tooltip(buildVesselTooltip(object));
+  }
+  return null;
+}
+
+function tooltip(text: string) {
+  return {
+    text,
+    style: {
+      whiteSpace: "pre-line",
+    },
+  };
+}
+
+function buildFacilityTooltip(properties: Record<string, any>): string {
+  const type = facilityType(properties);
+  const lines = [
+    properties.name ?? properties["name:fi"] ?? type,
+    `Type: ${type}`,
+    "Source: OpenStreetMap",
+  ];
+  if (properties.operator) lines.push(`Operator: ${properties.operator}`);
+  if (properties.emergency) lines.push(`Emergency: ${properties.emergency}`);
+  if (properties.power) lines.push(`Power: ${properties.power}`);
+  if (properties.aeroway) lines.push(`Aeroway: ${properties.aeroway}`);
+  if (properties.man_made) lines.push(`Feature: ${properties.man_made}`);
+  return lines.join("\n");
+}
+
+function buildOsmBridgeTooltip(properties: Record<string, any>): string {
+  const lines = [properties.name ?? properties["name:fi"] ?? "Bridge", "Source: OpenStreetMap"];
+  appendBridgeMeasurements(lines, {
+    loadCapacity: parseNumericTag(properties.maxweight),
+    width: parseNumericTag(properties.width),
+    length: parseNumericTag(properties.length),
+  });
+  if (properties.bridge) lines.push(`Bridge tag: ${properties.bridge}`);
+  return lines.join("\n");
+}
+
+function buildDetailedBridgeTooltip(bridge: DigiroadBridge): string {
+  const lines = [bridge.name ?? "Bridge", "Source: OpenStreetMap bridge tags"];
+  appendBridgeMeasurements(lines, bridge);
+  if (bridge.condition) lines.push(`Condition: ${bridge.condition}`);
+  return lines.join("\n");
+}
+
+function buildVesselTooltip(vessel: { shipName?: string; mmsi: number; shipType?: number; destination?: string; speedKnots?: number; courseDeg?: number }): string {
+  const lines = [vessel.shipName || `Vessel ${vessel.mmsi}`, `MMSI: ${vessel.mmsi}`];
+  if (vessel.shipType != null) lines.push(`Ship type: ${vessel.shipType}`);
+  lines.push(`Destination: ${vessel.destination ?? "Unknown"}`);
+  if (vessel.speedKnots != null) lines.push(`Speed: ${vessel.speedKnots.toFixed(1)} kn`);
+  if (vessel.courseDeg != null) lines.push(`Course: ${vessel.courseDeg.toFixed(0)}°`);
+  return lines.join("\n");
+}
+
+function appendBridgeMeasurements(
+  lines: string[],
+  bridge: { loadCapacity?: number; width?: number; length?: number },
+) {
+  lines.push(`Weight limit: ${formatMetric(bridge.loadCapacity, "t")}`);
+  lines.push(`Width: ${formatMetric(bridge.width, "m")}`);
+  lines.push(`Length: ${formatMetric(bridge.length, "m")}`);
+}
+
+function facilityType(properties: Record<string, any>): string {
+  return properties.amenity ?? properties.power ?? properties.aeroway ?? properties.man_made ?? "Facility";
+}
+
+function parseNumericTag(value: unknown): number | undefined {
+  if (typeof value !== "string" && typeof value !== "number") return undefined;
+  const parsed = Number.parseFloat(String(value));
+  return Number.isFinite(parsed) ? parsed : undefined;
+}
+
+function formatMetric(value: number | undefined, unit: string): string {
+  return value == null ? "Unknown" : `${value} ${unit}`;
+}
+
 function roadColor(p: any): [number, number, number, number] {
   switch (p?.highway) {
     case "motorway":
@@ -781,14 +1007,18 @@ function landuseColor(p: any): [number, number, number, number] {
 
 function satTrackColor(name: string): [number, number, number, number] {
   const n = name.toUpperCase();
-  if (n.includes("COSMOS") || n.includes("LACROSSE")) return [255, 100, 100, 220]; // Military = red
-  if (n.includes("SENTINEL")) return [80, 200, 100, 220]; // Earth resources = green
-  if (n.includes("NOAA") || n.includes("METOP")) return [100, 180, 255, 220]; // Weather = blue
-  if (n.includes("ISS") || n.includes("STATION")) return [255, 200, 80, 220]; // ISS = gold
-  return [200, 180, 255, 200]; // Other = lavender
+  if (n.includes("COSMOS") || n.includes("LACROSSE")) return [190, 52, 52, 230]; // Military = red
+  if (n.includes("SENTINEL")) return [48, 132, 68, 230]; // Earth resources = green
+  if (n.includes("NOAA") || n.includes("METOP")) return [52, 112, 184, 230]; // Weather = blue
+  if (n.includes("ISS") || n.includes("STATION")) return [181, 128, 34, 230]; // ISS = gold
+  return [118, 88, 176, 220]; // Other = lavender
 }
 
-const SATELLITE_MARKER_COLOR: [number, number, number, number] = [118, 124, 136, 235];
+const VESSEL_MARKER_COLOR: [number, number, number, number] = [132, 74, 214, 235];
+const VESSEL_TRACK_MAX_AGE_MS = 12 * 60 * 1000;
+const VESSEL_TRACK_MAX_POINTS = 18;
+const VESSEL_PROJECTION_MINUTES = 5;
+const VESSEL_PROJECTION_STEPS = 9;
 
 /** Cluster fill color by dominant radio type. */
 const RADIO_CLUSTER_COLOR: Record<string, [number, number, number, number]> = {
@@ -803,19 +1033,7 @@ const RADIO_CLUSTER_COLOR: Record<string, [number, number, number, number]> = {
 const CELLTOWER_ICON_ATLAS =
   "data:image/svg+xml;utf8," +
   encodeURIComponent(
-    `<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64">
-      <g fill="white">
-        <rect x="29" y="20" width="6" height="30" rx="2"/>
-        <rect x="22" y="30" width="6" height="20" rx="2"/>
-        <rect x="36" y="30" width="6" height="20" rx="2"/>
-        <path d="M17 14a22 22 0 0 1 6 4" stroke="white" stroke-width="3" fill="none" stroke-linecap="round"/>
-        <path d="M13 10a28 28 0 0 1 8 5" stroke="white" stroke-width="2.5" fill="none" stroke-linecap="round"/>
-        <path d="M47 14a22 22 0 0 0-6 4" stroke="white" stroke-width="3" fill="none" stroke-linecap="round"/>
-        <path d="M51 10a28 28 0 0 0-8 5" stroke="white" stroke-width="2.5" fill="none" stroke-linecap="round"/>
-        <circle cx="32" cy="14" r="4"/>
-        <rect x="20" y="50" width="24" height="4" rx="2"/>
-      </g>
-    </svg>`,
+    `<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64">\n      <g fill="white">\n        <rect x="29" y="20" width="6" height="30" rx="2"/>\n        <rect x="22" y="30" width="6" height="20" rx="2"/>\n        <rect x="36" y="30" width="6" height="20" rx="2"/>\n        <path d="M17 14a22 22 0 0 1 6 4" stroke="white" stroke-width="3" fill="none" stroke-linecap="round"/>\n        <path d="M13 10a28 28 0 0 1 8 5" stroke="white" stroke-width="2.5" fill="none" stroke-linecap="round"/>\n        <path d="M47 14a22 22 0 0 0-6 4" stroke="white" stroke-width="3" fill="none" stroke-linecap="round"/>\n        <path d="M51 10a28 28 0 0 0-8 5" stroke="white" stroke-width="2.5" fill="none" stroke-linecap="round"/>\n        <circle cx="32" cy="14" r="4"/>\n        <rect x="20" y="50" width="24" height="4" rx="2"/>\n      </g>\n    </svg>`,
   );
 
 const SATELLITE_ICON_ATLAS =
@@ -831,6 +1049,18 @@ const SATELLITE_ICON_ATLAS =
         <path d="M31 18h2v-7h-2z"/>
         <circle cx="32" cy="9" r="3"/>
         <path d="M28 43h8l5 10H23z"/>
+      </g>
+    </svg>`,
+  );
+
+const SHIP_ICON_ATLAS =
+  "data:image/svg+xml;utf8," +
+  encodeURIComponent(
+    `<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64">
+      <g fill="white">
+        <path d="M32 5 47 21l-4 31c-.3 2.3-2.2 4-4.5 4h-13c-2.3 0-4.2-1.7-4.5-4l-4-31z"/>
+        <rect x="25" y="24" width="14" height="18" rx="3" fill="none" stroke="white" stroke-width="4"/>
+        <path d="M24 48h16v5H24z"/>
       </g>
     </svg>`,
   );
@@ -872,6 +1102,24 @@ interface SatelliteTrackSegment {
   fade: number;
 }
 
+function satelliteMarkerColor(name: string): [number, number, number, number] {
+  return satTrackColor(name);
+}
+
+function satelliteIconSize(zoom: number): number {
+  return Math.round(Math.min(72, Math.max(28, 18 + zoom * 4)));
+}
+
+function satelliteHaloSize(zoom: number): number {
+  return Math.round(Math.min(42, Math.max(18, 10 + zoom * 2.5)));
+}
+
+interface VesselTrackSegment {
+  mmsi: number;
+  path: [number, number][];
+  fade: number;
+}
+
 function buildSatelliteSegments(
   satId: number,
   positions: SatellitePosition[],
@@ -889,6 +1137,57 @@ function buildSatelliteSegments(
         ? 1 - index / Math.max(1, positions.length - 1)
         : (index + 1) / Math.max(1, positions.length - 1),
   }));
+}
+
+function buildVesselTrackSegments(vessel: AisVessel): VesselTrackSegment[] {
+  const latestTimestamp = Date.parse(vessel.timestamp);
+  const track = (vessel.track ?? [])
+    .filter((point) => latestTimestamp - Date.parse(point.timestamp) <= VESSEL_TRACK_MAX_AGE_MS)
+    .sort((a, b) => Date.parse(a.timestamp) - Date.parse(b.timestamp))
+    .slice(-VESSEL_TRACK_MAX_POINTS);
+  return track.slice(0, -1).map((point, index) => ({
+    mmsi: vessel.mmsi,
+    path: [
+      [point.lon, point.lat],
+      [track[index + 1].lon, track[index + 1].lat],
+    ],
+    fade: (index + 1) / Math.max(1, track.length - 1),
+  }));
+}
+
+function buildProjectedVesselSegments(vessel: AisVessel): VesselTrackSegment[] {
+  const bearingDeg = vesselForwardBearing(vessel);
+  if (vessel.speedKnots == null || vessel.speedKnots <= 0 || vessel.speedKnots > 60 || bearingDeg == null) return [];
+  const [lon, lat] = vessel.position.geometry.coordinates as [number, number];
+  const { speedKnots } = vessel;
+  const points: AisTrackPoint[] = Array.from({ length: VESSEL_PROJECTION_STEPS }, (_, index) => {
+    const minutesAhead = (VESSEL_PROJECTION_MINUTES / (VESSEL_PROJECTION_STEPS - 1)) * index;
+    const distanceKm = speedKnots * (minutesAhead / 60) * 1.852;
+    const projected = turf.destination([lon, lat], distanceKm, bearingDeg, { units: "kilometers" });
+    const [projectedLon, projectedLat] = projected.geometry.coordinates;
+    return { lon: projectedLon, lat: projectedLat, timestamp: vessel.timestamp };
+  });
+  return points.slice(0, -1).map((point, index) => ({
+    mmsi: vessel.mmsi,
+    path: [
+      [point.lon, point.lat] as [number, number],
+      [points[index + 1].lon, points[index + 1].lat] as [number, number],
+    ],
+    fade: 1 - index / Math.max(1, points.length - 1),
+  })).filter((_, index) => index % 3 < 2);
+}
+
+function vesselMarkerAngle(vessel: AisVessel): number {
+  return vesselForwardBearing(vessel) ?? 0;
+}
+
+function vesselForwardBearing(vessel: AisVessel): number | null {
+  return validCourse(vessel.headingDeg) ?? validCourse(vessel.courseDeg);
+}
+
+function validCourse(value: number | undefined): number | null {
+  if (value == null || !Number.isFinite(value) || value < 0 || value > 360) return null;
+  return value === 360 ? 0 : value;
 }
 
 function mcooColor(c: string): [number, number, number, number] {

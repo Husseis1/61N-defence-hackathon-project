@@ -1,12 +1,14 @@
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 import { MapView } from "./components/MapView";
 import { LeftSidebar } from "./components/LeftSidebar";
 import { RightSidebar } from "./components/RightSidebar";
+import { MissionChat } from "./components/MissionChat";
 import { api } from "./api";
 import { useStore, REGION_PRESETS } from "./store";
 import type { TargetRegion } from "@ipb/shared";
 
 export function App() {
+  const [chatOpen, setChatOpen] = useState(false);
   const activeBbox = useStore((s) => s.activeBbox);
   const analysisVersion = useStore((s) => s.analysisVersion);
   const setOsm = useStore((s) => s.setOsm);
@@ -90,15 +92,18 @@ export function App() {
 
   return (
     <div className="app">
-      <Header />
+      <Header onOpenChat={() => setChatOpen(true)} />
       <LeftSidebar />
       <MapView />
       <RightSidebar />
+      <div className="mission-chat-drawer" hidden={!chatOpen}>
+        <MissionChat onClose={() => setChatOpen(false)} />
+      </div>
     </div>
   );
 }
 
-function Header() {
+function Header({ onOpenChat }: { onOpenChat: () => void }) {
   const region = useStore((s) => s.region);
   const setRegion = useStore((s) => s.setRegion);
   const setActiveBbox = useStore((s) => s.setActiveBbox);
@@ -139,6 +144,9 @@ function Header() {
           </option>
         ))}
       </select>
+      <button className="chat-launcher" type="button" onClick={onOpenChat}>
+        Mission AI
+      </button>
     </header>
   );
 }

@@ -4,7 +4,7 @@ import { useStore } from "../store";
 
 type Message = { role: "assistant" | "user"; content: string };
 
-export function MissionChat() {
+export function MissionChat({ onClose }: { onClose: () => void }) {
   const region = useStore((s) => s.region);
   const [brief, setBrief] = useState<MissionBrief>({});
   const [plan, setPlan] = useState<MissionPlan>();
@@ -47,7 +47,12 @@ export function MissionChat() {
   return (
     <section className="panel chat-panel">
       <div>
-        <h2>Mission AI</h2>
+        <div className="chat-header">
+          <h2>Mission AI</h2>
+          <button className="chat-close" type="button" aria-label="Close mission chat" onClick={onClose}>
+            x
+          </button>
+        </div>
         <div className="brief-grid">
           {(["objective", "forces", "roe", "timeline"] as const).map((field) => (
             <div key={field}>
