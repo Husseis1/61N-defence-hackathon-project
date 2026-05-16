@@ -304,27 +304,83 @@ function extractJsonPayload(content: string): string {
 }
 
 async function buildScenarioPlayback(payload: ScenarioPlaybackRequest): Promise<ScenarioPlayback> {
-  const fallback = buildFallbackPlayback(payload);
+  const enrichedPayload = await enrichPlaybackAnchors(payload);
+  const fallback = buildFallbackPlayback(enrichedPayload);
   const content = await callConfidentialMind([
     { role: "system", content: PLAYBACK_SYSTEM_PROMPT },
     {
       role: "user",
       content: JSON.stringify({
-        brief: payload.brief,
+        brief: enrichedPayload.brief,
         context: {
-          regionName: payload.context.regionName,
-          regionDescription: payload.context.regionDescription,
-          chokepoints: payload.context.topChokepoints,
-          populationCenters: payload.context.populationCenters,
-          maritimeContacts: payload.context.maritimeContacts,
-          roadNetwork: payload.context.roadNetwork,
-          mapAnchors: payload.context.mapAnchors,
+          regionName: enrichedPayload.context.regionName,
+          regionDescription: enrichedPayload.context.regionDescription,
+          chokepoints: enrichedPayload.context.topChokepoints,
+          populationCenters: enrichedPayload.context.populationCenters,
+          maritimeContacts: enrichedPayload.context.maritimeContacts,
+          roadNetwork: enrichedPayload.context.roadNetwork,
+          mapAnchors: enrichedPayload.context.mapAnchors,
         },
-        plan: payload.plan,
+        plan: enrichedPayload.plan,
       }),
     },
   ]);
-  return content ? parseScenarioPlayback(content, payload) ?? fallback : fallback;
+  return content ? parseScenarioPlayback(content, enrichedPayload) ?? fallback : fallback;
+}
+
+async function enrichPlaybackAnchors(payload: ScenarioPlaybackRequest): Promise<ScenarioPlaybackRequest> {
+  const names = extractFromToNames(payload.brief.objective);
+  if (!names) return payload;
+
+  const existing = payload.context.mapAnchors ?? [];
+  const resolved = await Promise.all(
+    names.map(async (name) => findAnchorByName(existing, name) ?? await geocodeAnchor(name)),
+  );
+  const additional = resolved.filter(
+    (anchor): anchor is NonNullable<typeof anchor> =>
+      anchor != null && !existing.some((item) => item.id === anchor.id),
+  );
+  if (additional.length === 0) return payload;
+  return {
+    ...payload,
+    context: {
+      ...payload.context,
+      mapAnchors: [...existing, ...additional],
+    },
+  };
+}
+
+function extractFromToNames(objective: string | undefined): [string, string] | null {
+  const match = objective?.match(/\bfrom\s+(.+?)\s+to\s+(.+?)(?:$|[.,;])/i);
+  return match ? [match[1].trim(), match[2].trim()] : null;
+}
+
+async function geocodeAnchor(name: string): Promise<NonNullable<MissionContextSummary["mapAnchors"]>[number] | null> {
+  try {
+    const url = new URL("https://nominatim.openstreetmap.org/search");
+    url.searchParams.set("q", name);
+    url.searchParams.set("format", "jsonv2");
+    url.searchParams.set("limit", "1");
+    const response = await fetch(url, {
+      headers: { "User-Agent": "ipb-automation/0.1" },
+      signal: AbortSignal.timeout(5000),
+    });
+    if (!response.ok) return null;
+    const results = (await response.json()) as Array<{ lat?: string; lon?: string; display_name?: string }>;
+    const result = results[0];
+    const lat = Number(result?.lat);
+    const lon = Number(result?.lon);
+    if (!Number.isFinite(lat) || !Number.isFinite(lon)) return null;
+    return {
+      id: `geocoded-${slugifyAnchor(name)}`,
+      label: name,
+      kind: "population",
+      lon,
+      lat,
+    };
+  } catch {
+    return null;
+  }
 }
 
 function parseScenarioPlayback(content: string, payload: ScenarioPlaybackRequest): ScenarioPlayback | null {
@@ -434,10 +490,10 @@ function resolveNamedMissionAnchorPair(
 ): [NonNullable<MissionContextSummary["mapAnchors"]>[number], NonNullable<MissionContextSummary["mapAnchors"]>[number]] | null {
   const anchors = payload.context.mapAnchors ?? [];
   const objective = payload.brief.objective?.toLowerCase() ?? "";
-  const fromToMatch = objective.match(/\bfrom\s+(.+?)\s+to\s+(.+?)(?:$|[.,;])/i);
-  if (fromToMatch) {
-    const start = findAnchorByName(anchors, fromToMatch[1]);
-    const goal = findAnchorByName(anchors, fromToMatch[2]);
+  const fromToNames = extractFromToNames(payload.brief.objective);
+  if (fromToNames) {
+    const start = findAnchorByName(anchors, fromToNames[0]);
+    const goal = findAnchorByName(anchors, fromToNames[1]);
     if (start && goal) return [start, goal];
   }
   const matches = anchors
@@ -454,6 +510,13 @@ function findAnchorByName(
 ) {
   const normalized = name.trim().toLowerCase();
   return anchors.find((anchor) => anchor.label.toLowerCase() === normalized);
+}
+
+function slugifyAnchor(value: string): string {
+  return value
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/(^-|-$)/g, "");
 }
 
 function fallbackAnchors(context: MissionContextSummary): [ScenarioWaypoint, ScenarioWaypoint, ScenarioWaypoint] {
