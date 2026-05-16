@@ -88,6 +88,16 @@ function mmlToRoadClass(kohdeluokka: number): number {
   return 7; // Default
 }
 
+const OSM_HIGHWAY_CLASS: Record<string, { roadClass: number; desc: string }> = {
+  motorway: { roadClass: 1, desc: "Motorway" },
+  trunk: { roadClass: 2, desc: "Trunk road" },
+  primary: { roadClass: 3, desc: "Primary road" },
+  secondary: { roadClass: 4, desc: "Secondary road" },
+  tertiary: { roadClass: 5, desc: "Tertiary road" },
+  residential: { roadClass: 6, desc: "Residential street" },
+  unclassified: { roadClass: 7, desc: "Unclassified road" },
+};
+
 /**
  * Fetch road segments from MML OGC Features API (tieviiva collection).
  * Requires API_KEY_MML environment variable.
@@ -143,6 +153,49 @@ export async function fetchMmlRoads(bbox: BBox): Promise<DigiroadSegment[]> {
     url = nextLink?.href ?? null;
   }
 
+  return segments;
+}
+
+/** Fetch road segments from OSM when MML is unavailable or not configured. */
+export async function fetchOsmRoads(bbox: BBox): Promise<DigiroadSegment[]> {
+  const [minLon, minLat, maxLon, maxLat] = bbox;
+  const query = `
+[out:json][timeout:30];
+(
+  way["highway"~"^(motorway|trunk|primary|secondary|tertiary|unclassified|residential)$"](${minLat},${minLon},${maxLat},${maxLon});
+);
+out geom;`;
+
+  const res = await fetch(OVERPASS_URL, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/x-www-form-urlencoded",
+      Accept: "application/json",
+      "User-Agent": "ipb-automation/0.1 (61N hackathon)",
+    },
+    body: `data=${encodeURIComponent(query)}`,
+    signal: AbortSignal.timeout(30_000),
+  });
+  if (!res.ok) throw new Error(`Overpass HTTP ${res.status}`);
+
+  const data = (await res.json()) as { elements: any[] };
+  const segments: DigiroadSegment[] = [];
+  for (const el of data.elements ?? []) {
+    if (el.type !== "way" || !el.geometry?.length) continue;
+    const tags = el.tags ?? {};
+    const highway = OSM_HIGHWAY_CLASS[tags.highway];
+    if (!highway) continue;
+    const speedLimit = parseInt(tags.maxspeed, 10);
+
+    segments.push({
+      id: `osm/${el.id}`,
+      roadClass: highway.roadClass,
+      roadClassDesc: highway.desc,
+      speedLimit: Number.isFinite(speedLimit) ? speedLimit : undefined,
+      surfaceType: tags.surface ?? undefined,
+      geometry: el.geometry.map((p: any) => [p.lon, p.lat]),
+    });
+  }
   return segments;
 }
 
@@ -246,11 +299,6 @@ export function registerDigiroadRoutes(app: Hono) {
       } satisfies DigiroadAnalysis);
     }
 
-    if (!getMmlApiKey()) {
-      sourceTracker.mark("vayla-digiroad", "unavailable", "API_KEY_MML not configured");
-      return c.json({ error: "MML API key not configured" }, 503);
-    }
-
     try {
       const cacheKey = TtlCache.key("digiroad", c.req.query("bbox"));
       const cached = cache.get<DigiroadAnalysis>(cacheKey);
@@ -259,10 +307,30 @@ export function registerDigiroadRoutes(app: Hono) {
         return c.json(cached);
       }
 
-      const [segments, bridges] = await Promise.all([
-        fetchMmlRoads(bbox),
-        fetchBridgesOverpass(bbox),
-      ]);
+      let segments: DigiroadSegment[];
+      let status: "available" | "partial" = "available";
+      let message: string | undefined;
+      let fallbackUsed: string | undefined;
+      let source = "mml-tieviiva+osm-bridges";
+
+      if (!getMmlApiKey()) {
+        segments = await fetchOsmRoads(bbox);
+        status = "partial";
+        message = "API_KEY_MML not configured";
+        fallbackUsed = "OpenStreetMap roads";
+        source = "osm-roads+osm-bridges";
+      } else {
+        try {
+          segments = await fetchMmlRoads(bbox);
+        } catch (err) {
+          segments = await fetchOsmRoads(bbox);
+          status = "partial";
+          message = err instanceof Error ? err.message : String(err);
+          fallbackUsed = "OpenStreetMap roads";
+          source = "osm-roads+osm-bridges";
+        }
+      }
+      const bridges = await fetchBridgesOverpass(bbox);
 
       const totalRoadKm = computeRoadKm(segments);
       const roadClassBreakdown: Record<string, number> = {};
@@ -273,8 +341,9 @@ export function registerDigiroadRoutes(app: Hono) {
 
       sourceTracker.mark(
         "vayla-digiroad",
-        "available",
-        `${segments.length} road segments (${totalRoadKm.toFixed(0)} km), ${bridges.length} bridges`,
+        status,
+        message ?? `${segments.length} road segments (${totalRoadKm.toFixed(0)} km), ${bridges.length} bridges`,
+        fallbackUsed,
       );
 
       const analysis: DigiroadAnalysis = {
@@ -282,7 +351,7 @@ export function registerDigiroadRoutes(app: Hono) {
         bridges,
         totalRoadKm: Math.round(totalRoadKm * 10) / 10,
         roadClassBreakdown,
-        source: "mml-tieviiva+osm-bridges",
+        source,
         retrievedAt: new Date().toISOString(),
       };
       cache.set(cacheKey, analysis, TTL.TERRAIN);

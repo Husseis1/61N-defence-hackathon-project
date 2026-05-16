@@ -45,10 +45,13 @@ Place secrets in `.env` at repo root. The backend loads them via `dotenv`.
 
 ```
 API_KEY_MARITIME=...   # AISStream API key (server-side only)
+API_KEY_MML=...        # optional: MML road data; app falls back to OSM roads without it
+API_KEY_N2YO=...       # optional: live satellite tracking
 ```
 
-`.env` is gitignored. Secrets never reach the browser — AISStream blocks
-direct browser connections, which is why the backend proxies the stream.
+`.env` is gitignored. Secrets never reach the browser. The app works without
+optional keys by using open-data fallbacks where available; AISStream and N2YO
+remain disabled until their keys are configured.
 
 ## What's wired up
 

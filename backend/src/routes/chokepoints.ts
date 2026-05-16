@@ -4,7 +4,11 @@ import { sourceTracker } from "../lib/sourceTracker.js";
 import { parseBbox } from "../lib/bbox.js";
 import { cache, TTL, TtlCache } from "../lib/cache.js";
 import { isFinlandBbox } from "../lib/statfi.js";
-import { fetchMmlRoads } from "./digiroad.js";
+import {
+  fetchMmlRoads,
+  fetchOsmRoads as fetchOsmDigiroadRoads,
+  type DigiroadSegment,
+} from "./digiroad.js";
 import { buildRoadGraph, computeChokepoints } from "../lib/chokepoints.js";
 
 const OVERPASS_URL = "https://overpass-api.de/api/interpreter";
@@ -94,17 +98,37 @@ export function registerChokepointRoutes(app: Hono) {
 
       let roadSegments: RoadForGraph[];
       let source: string;
+      let status: "available" | "partial" = "available";
+      let message: string | undefined;
+      let fallbackUsed: string | undefined;
 
       if (isFinlandBbox(bbox)) {
-        // Use MML road data for Finland
-        const mmlSegments = await fetchMmlRoads(bbox);
-        roadSegments = mmlSegments.map((s) => ({
+        // Prefer MML road data for Finland, with OSM fallback if MML is unavailable.
+        let segments: DigiroadSegment[];
+        if (!process.env.API_KEY_MML) {
+          segments = await fetchOsmDigiroadRoads(bbox);
+          status = "partial";
+          message = "API_KEY_MML not configured";
+          fallbackUsed = "OpenStreetMap roads";
+          source = "osm-overpass+betweenness";
+        } else {
+          try {
+            segments = await fetchMmlRoads(bbox);
+            source = "mml-tieviiva+betweenness";
+          } catch (err) {
+            segments = await fetchOsmDigiroadRoads(bbox);
+            status = "partial";
+            message = err instanceof Error ? err.message : String(err);
+            fallbackUsed = "OpenStreetMap roads";
+            source = "osm-overpass+betweenness";
+          }
+        }
+        roadSegments = segments.map((s) => ({
           coordinates: s.geometry,
           roadName: s.roadClassDesc,
           roadClass: ROAD_CLASS_MAP[s.roadClass] ?? `Class ${s.roadClass}`,
           speedLimit: s.speedLimit ?? ROAD_CLASS_SPEED[s.roadClass] ?? 50,
         }));
-        source = "mml-tieviiva+betweenness";
       } else {
         // Use OSM roads for worldwide
         roadSegments = await fetchOsmRoads(bbox);
@@ -130,8 +154,9 @@ export function registerChokepointRoutes(app: Hono) {
 
       sourceTracker.mark(
         "chokepoint-analysis",
-        "available",
-        `${analysis.nodes.length} chokepoints from ${analysis.graphStats.totalNodes} nodes, ${analysis.graphStats.totalEdges} edges`,
+        status,
+        message ?? `${analysis.nodes.length} chokepoints from ${analysis.graphStats.totalNodes} nodes, ${analysis.graphStats.totalEdges} edges`,
+        fallbackUsed,
       );
 
       cache.set(cacheKey, analysis, TTL.TERRAIN);
