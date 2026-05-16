@@ -284,18 +284,24 @@ export function MapView() {
       if (!arr) { arr = []; tracksBySat.set(pos.satId, arr); }
       arr.push(pos);
     }
-    const paths = Array.from(tracksBySat.entries()).map(([satId, positions]) => ({
-      satId,
-      satName: positions[0].satName,
-      path: positions.map((p) => [p.lon, p.lat]),
-    }));
+    const trackSegments = Array.from(tracksBySat.entries()).flatMap(([satId, positions]) =>
+      positions.slice(0, -1).map((pos, index) => ({
+        satId,
+        satName: pos.satName,
+        path: [
+          [pos.lon, pos.lat],
+          [positions[index + 1].lon, positions[index + 1].lat],
+        ] as [number, number][],
+        fade: 1 - index / Math.max(1, positions.length - 1),
+      })),
+    );
     const currentPositions = Array.from(tracksBySat.values()).map((arr) => arr[0]);
     return [
       new PathLayer({
         id: "satellite-track-glow",
-        data: paths,
+        data: trackSegments,
         getPath: (d) => d.path as [number, number][],
-        getColor: (d) => withAlpha(satTrackColor(d.satName), 70),
+        getColor: (d) => withAlpha(satTrackColor(d.satName), trackGlowAlpha(d.fade)),
         getWidth: 7,
         widthMinPixels: 5,
         pickable: false,
@@ -304,9 +310,9 @@ export function MapView() {
       }),
       new PathLayer({
         id: "satellite-tracks",
-        data: paths,
+        data: trackSegments,
         getPath: (d) => d.path as [number, number][],
-        getColor: (d) => withAlpha(satTrackColor(d.satName), 210),
+        getColor: (d) => withAlpha(satTrackColor(d.satName), trackAlpha(d.fade)),
         getWidth: 2,
         widthMinPixels: 2,
         pickable: true,
@@ -556,6 +562,14 @@ function withAlpha(
   alpha: number,
 ): [number, number, number, number] {
   return [r, g, b, alpha];
+}
+
+function trackAlpha(fade: number): number {
+  return Math.round(8 + 247 * fade ** 2);
+}
+
+function trackGlowAlpha(fade: number): number {
+  return Math.round(2 + 78 * fade ** 2);
 }
 
 function shortSatelliteName(name: string): string {
