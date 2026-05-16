@@ -19,28 +19,59 @@ const OPENFREEMAP_STYLE_URL = "https://tiles.openfreemap.org/styles/liberty";
 /** Global RGB DEM tiles for `setTerrain` (Mapbox-style terrain-RGB encoding). */
 const TERRAIN_SOURCE_ID = "ipb-terrain-dem";
 const TERRAIN_TILES = ["https://demotiles.maplibre.org/terrain-tiles/{z}/{x}/{y}.png"] as const;
-/** Liberty style layer ids for OpenMapTiles `building` polygons / extrusions. */
-const BASEMAP_BUILDING_LAYER_IDS = ["building", "building-3d"] as const;
+const BUILDINGS_SOURCE_ID = "ipb-openfreemap-buildings";
+const BUILDINGS_LAYER_ID = "ipb-3d-buildings";
+const OPENFREEMAP_VECTOR_SOURCE_URL = "https://tiles.openfreemap.org/planet";
 
-function applyBasemapBuildings(map: MlMap, enabled: boolean) {
-  for (const layerId of BASEMAP_BUILDING_LAYER_IDS) {
-    if (!map.getLayer(layerId)) continue;
-    try {
-      if (enabled) {
-        map.setLayoutProperty(layerId, "visibility", "visible");
-        // Default Liberty uses z13–14; presets are often ~z7–8, so widen slightly so extrusions appear as soon as tiles include buildings.
-        if (layerId === "building") {
-          map.setLayerZoomRange(layerId, 12, 14);
-        } else {
-          map.setLayerZoomRange(layerId, 13, 24);
-        }
-      } else {
-        map.setLayoutProperty(layerId, "visibility", "none");
-      }
-    } catch {
-      /* style without these layers */
+function apply3dBuildings(map: MlMap, enabled: boolean) {
+  try {
+    if (enabled) ensure3dBuildingsLayer(map);
+    if (map.getLayer(BUILDINGS_LAYER_ID)) {
+      map.setLayoutProperty(BUILDINGS_LAYER_ID, "visibility", enabled ? "visible" : "none");
     }
+  } catch {
+    /* vector source or style not ready yet */
   }
+}
+
+function ensure3dBuildingsLayer(map: MlMap) {
+  if (!map.getSource(BUILDINGS_SOURCE_ID)) {
+    map.addSource(BUILDINGS_SOURCE_ID, {
+      type: "vector",
+      url: OPENFREEMAP_VECTOR_SOURCE_URL,
+    });
+  }
+  if (map.getLayer(BUILDINGS_LAYER_ID)) return;
+
+  const firstSymbolLayerId = map.getStyle().layers?.find((layer) =>
+    layer.type === "symbol" && "text-field" in (layer.layout ?? {}),
+  )?.id;
+
+  map.addLayer(
+    {
+      id: BUILDINGS_LAYER_ID,
+      source: BUILDINGS_SOURCE_ID,
+      "source-layer": "building",
+      type: "fill-extrusion",
+      minzoom: 13,
+      filter: ["!=", ["get", "hide_3d"], true],
+      paint: {
+        "fill-extrusion-color": "#cbd5e1",
+        "fill-extrusion-height": [
+          "interpolate",
+          ["linear"],
+          ["zoom"],
+          13,
+          0,
+          15,
+          ["coalesce", ["get", "render_height"], 8],
+        ],
+        "fill-extrusion-base": ["coalesce", ["get", "render_min_height"], 0],
+        "fill-extrusion-opacity": 0.82,
+      },
+    },
+    firstSymbolLayerId,
+  );
 }
 
 export function MapView() {
@@ -248,7 +279,7 @@ export function MapView() {
       } catch {
         /* terrain not supported or style conflict */
       }
-      applyBasemapBuildings(map, useStore.getState().layers.buildings);
+      apply3dBuildings(map, useStore.getState().layers.buildings);
     }
 
     // Wait until the base style has painted; applying terrain too early can glitch with vector styles.
@@ -288,11 +319,11 @@ export function MapView() {
     }
   }, [layers.terrain3d, mapViewMode]);
 
-  // Liberty includes 3D buildings only from ~zoom 13–14; widen slightly and allow hiding.
+  // Use an explicit OpenFreeMap extrusion layer instead of depending on basemap style internals.
   useEffect(() => {
     const map = mapRef.current;
     if (!map?.isStyleLoaded()) return;
-    applyBasemapBuildings(map, layers.buildings);
+    apply3dBuildings(map, layers.buildings);
   }, [layers.buildings]);
 
   // Fly to new region when the user changes presets; clear drawn polygon.
