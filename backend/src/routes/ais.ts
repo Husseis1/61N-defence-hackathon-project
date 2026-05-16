@@ -1,6 +1,6 @@
 import type { Hono } from "hono";
 import { WebSocket } from "ws";
-import type { AisVessel, BBox } from "@ipb/shared";
+import type { AisTrackPoint, AisVessel, BBox } from "@ipb/shared";
 import { sourceTracker } from "../lib/sourceTracker.js";
 import { parseBbox } from "../lib/bbox.js";
 
@@ -16,14 +16,44 @@ import { parseBbox } from "../lib/bbox.js";
 interface VesselRecord {
   vessel: AisVessel;
   receivedAt: number;
+  track: AisTrackPoint[];
 }
 
 class AisStore {
   private byMmsi = new Map<number, VesselRecord>();
+  private staticData = new Map<number, Pick<AisVessel, "shipName" | "shipType">>();
   private maxAgeMs = 1000 * 60 * 15; // 15 minutes
+  private maxTrackPoints = 48;
 
   upsert(v: AisVessel) {
-    this.byMmsi.set(v.mmsi, { vessel: v, receivedAt: Date.now() });
+    const staticData = this.staticData.get(v.mmsi);
+    const previous = this.byMmsi.get(v.mmsi);
+    const [lon, lat] = v.position.geometry.coordinates;
+    const track = appendTrackPoint(previous?.track ?? [], { lon, lat, timestamp: v.timestamp }, this.maxTrackPoints);
+    this.byMmsi.set(v.mmsi, {
+      vessel: {
+        ...v,
+        shipName: v.shipName ?? staticData?.shipName,
+        shipType: v.shipType ?? staticData?.shipType,
+      },
+      receivedAt: Date.now(),
+      track,
+    });
+  }
+
+  upsertStaticData(mmsi: number, data: Pick<AisVessel, "shipName" | "shipType">) {
+    this.staticData.set(mmsi, data);
+    const existing = this.byMmsi.get(mmsi);
+    if (existing) {
+      this.byMmsi.set(mmsi, {
+        ...existing,
+        vessel: {
+          ...existing.vessel,
+          shipName: data.shipName ?? existing.vessel.shipName,
+          shipType: data.shipType ?? existing.vessel.shipType,
+        },
+      });
+    }
   }
 
   list(bbox?: BBox): AisVessel[] {
@@ -36,7 +66,7 @@ class AisStore {
       }
       const [lon, lat] = rec.vessel.position.geometry.coordinates;
       if (!bbox || (lon >= bbox[0] && lon <= bbox[2] && lat >= bbox[1] && lat <= bbox[3])) {
-        out.push(rec.vessel);
+        out.push({ ...rec.vessel, track: rec.track });
       }
     }
     return out;
@@ -48,6 +78,14 @@ class AisStore {
 }
 
 const store = new AisStore();
+
+function appendTrackPoint(track: AisTrackPoint[], point: AisTrackPoint, maxTrackPoints: number): AisTrackPoint[] {
+  const last = track[track.length - 1];
+  if (last && last.lon === point.lon && last.lat === point.lat && last.timestamp === point.timestamp) {
+    return track;
+  }
+  return [...track, point].slice(-maxTrackPoints);
+}
 
 /** Connect to AISStream and feed `store`. Auto-reconnects with backoff. */
 function startAisStream() {
@@ -115,6 +153,14 @@ function startAisStream() {
             headingDeg: pos.TrueHeading,
             navStatus: pos.NavigationalStatus,
             timestamp: new Date().toISOString(),
+          });
+        }
+
+        const staticData = msg.Message?.ShipStaticData;
+        if (staticData) {
+          store.upsertStaticData(staticData.UserID, {
+            shipName: staticData.Name?.trim(),
+            shipType: staticData.Type,
           });
         }
       } catch {

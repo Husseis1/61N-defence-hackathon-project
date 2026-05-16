@@ -21,6 +21,10 @@ export function LeftSidebar() {
   const toggleLayer = useStore((s) => s.toggleLayer);
   const satelliteLayers = useStore((s) => s.satelliteLayers);
   const toggleSatelliteLayer = useStore((s) => s.toggleSatelliteLayer);
+  const maritimeLayers = useStore((s) => s.maritimeLayers);
+  const toggleMaritimeLayer = useStore((s) => s.toggleMaritimeLayer);
+  const mapSources = useStore((s) => s.mapSources);
+  const toggleMapSource = useStore((s) => s.toggleMapSource);
   const osm = useStore((s) => s.osm);
   const vessels = useStore((s) => s.vessels);
   const satellite = useStore((s) => s.satellite);
@@ -128,10 +132,77 @@ export function LeftSidebar() {
                     </label>
                   </div>
                 )}
+                {l.id === "ais" && (
+                  <div className="layer-subtoggles">
+                    <label className="layer-toggle sublayer-toggle">
+                      <input
+                        type="checkbox"
+                        checked={maritimeLayers.path}
+                        onChange={() => toggleMaritimeLayer("path")}
+                        disabled={!layers.ais}
+                      />
+                      <span>Path</span>
+                    </label>
+                    <label className="layer-toggle sublayer-toggle">
+                      <input
+                        type="checkbox"
+                        checked={maritimeLayers.trajectory}
+                        onChange={() => toggleMaritimeLayer("trajectory")}
+                        disabled={!layers.ais}
+                      />
+                      <span>Projected trajectory</span>
+                    </label>
+                  </div>
+                )}
               </div>
             ))}
           </div>
         ))}
+      </div>
+      <div className="panel">
+        <h2>Map Data Sources</h2>
+        <div className="source-toggle-group">
+          <span>Roads</span>
+          <label className="layer-toggle sublayer-toggle">
+            <input
+              type="checkbox"
+              checked={mapSources.osmRoads}
+              onChange={() => toggleMapSource("osmRoads")}
+              disabled={!layers.roads}
+            />
+            <span>OpenStreetMap</span>
+          </label>
+          <label className="layer-toggle sublayer-toggle">
+            <input
+              type="checkbox"
+              checked={mapSources.analysisRoads}
+              onChange={() => toggleMapSource("analysisRoads")}
+              disabled={!layers.digiroad}
+            />
+            <span>Road analysis ({digiroad?.source ?? "MML / OSM fallback"})</span>
+          </label>
+        </div>
+        <div className="source-toggle-group">
+          <span>Bridges</span>
+          <label className="layer-toggle sublayer-toggle">
+            <input
+              type="checkbox"
+              checked={mapSources.osmBridges}
+              onChange={() => toggleMapSource("osmBridges")}
+              disabled={!layers.bridges}
+            />
+            <span>OpenStreetMap geometry</span>
+          </label>
+          <label className="layer-toggle sublayer-toggle">
+            <input
+              type="checkbox"
+              checked={mapSources.analysisBridges}
+              onChange={() => toggleMapSource("analysisBridges")}
+              disabled={!layers.digiroad}
+            />
+            <span>Bridge details ({digiroad?.source ?? "OSM bridge tags"})</span>
+          </label>
+        </div>
       </div>
 
       <div className="panel">

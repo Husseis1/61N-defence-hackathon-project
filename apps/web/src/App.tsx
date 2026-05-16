@@ -7,12 +7,12 @@ import { RightSidebar } from "./components/RightSidebar";
 import type { AOI, GeoFeature, MissionBrief, MissionPlan, OverpassWindow, SatellitePosition } from "./types";
 
 const defaultLayers = {
-  terrain: true,
-  weather: true,
-  infrastructure: true,
-  telecom: true,
-  demographics: true,
-  satellites: true,
+  terrain: false,
+  weather: false,
+  infrastructure: false,
+  telecom: false,
+  demographics: false,
+  satellites: false,
 };
 
 export function App() {

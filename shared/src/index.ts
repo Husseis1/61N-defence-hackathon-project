@@ -128,10 +128,17 @@ export interface AisVessel {
   shipName?: string;
   shipType?: number;
   position: Feature<Point>;
+  track?: AisTrackPoint[];
   speedKnots?: number;
   courseDeg?: number;
   headingDeg?: number;
   navStatus?: number;
+  timestamp: string;
+}
+
+export interface AisTrackPoint {
+  lon: number;
+  lat: number;
   timestamp: string;
 }
 
