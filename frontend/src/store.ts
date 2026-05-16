@@ -35,7 +35,8 @@ export type LayerId =
   | "digiroad"
   | "chokepoints"
   | "celltowers"
-  | "terrain3d";
+  | "terrain3d"
+  | "buildings";
 
 export interface VisibleLayers {
   roads: boolean;
@@ -50,6 +51,8 @@ export interface VisibleLayers {
   chokepoints: boolean;
   celltowers: boolean;
   terrain3d: boolean;
+  /** OpenFreeMap Liberty `building` / `building-3d` (zoom in ~13+). */
+  buildings: boolean;
 }
 
 export interface VisibleSatelliteLayers {
@@ -81,6 +84,9 @@ export interface VisibleMapSources {
 
 export type AnalysisMode = "preset" | "custom";
 
+/** Flat 2D vs MapLibre 3D terrain + oblique camera (same OpenFreeMap style). */
+export type MapViewMode = "classic" | "terrain";
+
 interface AppState {
   region: TargetRegion;
   setRegion: (r: TargetRegion) => void;
@@ -95,6 +101,9 @@ interface AppState {
 
   analysisMode: AnalysisMode;
   setAnalysisMode: (m: AnalysisMode) => void;
+
+  mapViewMode: MapViewMode;
+  setMapViewMode: (m: MapViewMode) => void;
 
   /** Monotonic counter — incremented to trigger a new analysis run. */
   analysisVersion: number;
@@ -162,6 +171,9 @@ export const useStore = create<AppState>((set) => ({
   analysisMode: "preset",
   setAnalysisMode: (m) => set({ analysisMode: m }),
 
+  mapViewMode: "classic",
+  setMapViewMode: (m) => set({ mapViewMode: m }),
+
   analysisVersion: 0,
   triggerAnalysis: () => set((s) => ({ analysisVersion: s.analysisVersion + 1 })),
 
@@ -178,6 +190,7 @@ export const useStore = create<AppState>((set) => ({
     chokepoints: false,
     celltowers: false,
     terrain3d: false,
+    buildings: true,
   },
   toggleLayer: (l) =>
     set((s) => ({ layers: { ...s.layers, [l]: !s.layers[l] } })),

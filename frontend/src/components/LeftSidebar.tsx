@@ -11,11 +11,12 @@ const LAYERS: { id: LayerId; label: string; group: string }[] = [
   { id: "chokepoints", label: "Chokepoints (centrality)", group: "Infrastructure" },
   { id: "celltowers", label: "Cell towers", group: "Telecom" },
   { id: "landuse", label: "Land use / cover", group: "Terrain" },
+  { id: "buildings", label: "Basemap buildings (3D)", group: "Terrain" },
   { id: "ais", label: "Maritime (AIS live)", group: "Maritime" },
   { id: "satellites", label: "Satellite overpasses", group: "Space" },
   { id: "population", label: "Population density", group: "Demographics" },
   { id: "mcoo", label: "MCOO (GO/SLOW/NO-GO)", group: "Mobility" },
-  { id: "terrain3d", label: "3D terrain (post-MVP)", group: "Terrain" },
+  { id: "terrain3d", label: "Strong terrain (2× exaggeration)", group: "Terrain" },
 ];
 
 export function LeftSidebar() {
@@ -41,6 +42,7 @@ export function LeftSidebar() {
   const triggerAnalysis = useStore((s) => s.triggerAnalysis);
   const loading = useStore((s) => s.loading);
   const region = useStore((s) => s.region);
+  const mapViewMode = useStore((s) => s.mapViewMode);
 
   const [facilityOpen, setFacilityOpen] = useState(false);
   const [maritimeOpen, setMaritimeOpen] = useState(false);
@@ -114,7 +116,14 @@ export function LeftSidebar() {
                     type="checkbox"
                     checked={layers[l.id]}
                     onChange={() => toggleLayer(l.id)}
-                    disabled={l.id === "terrain3d"}
+                    disabled={l.id === "terrain3d" && mapViewMode !== "terrain"}
+                    title={
+                      l.id === "terrain3d" && mapViewMode !== "terrain"
+                        ? "Switch to header “3D terrain” to use stronger DEM exaggeration"
+                        : l.id === "buildings"
+                          ? "OpenFreeMap 3D blocks from OSM; zoom to ~street level (≈13+) to see them clearly"
+                          : undefined
+                    }
                   />
                   <span>{l.label}</span>
                 </label>
