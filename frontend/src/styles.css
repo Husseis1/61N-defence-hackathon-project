@@ -516,6 +516,21 @@ body,
   font-size: 15px;
 }
 
+.playback-controls select {
+  min-width: 164px;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  background: rgba(255, 255, 255, 0.08);
+  color: var(--text);
+  padding: 7px 30px 7px 9px;
+  font: inherit;
+  cursor: pointer;
+}
+
+.playback-controls option {
+  color: #172033;
+}
+
 .playback-controls button {
   min-width: 0;
   border: 0;

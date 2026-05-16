@@ -1,4 +1,4 @@
-import { FormEvent, KeyboardEvent, useMemo, useState } from "react";
+import { FormEvent, KeyboardEvent, useEffect, useMemo, useRef, useState } from "react";
 import ReactMarkdown from "react-markdown";
 import { api, type MissionBrief, type MissionContextSummary, type MissionPlan, type MissionPlanningStatus } from "../api";
 import { REGION_PRESETS, useStore } from "../store";
@@ -47,10 +47,26 @@ export function MissionChat({ onClose }: { onClose: () => void }) {
   const [draftPlan, setDraftPlan] = useState("");
   const [playbackPending, setPlaybackPending] = useState(false);
   const [playbackError, setPlaybackError] = useState("");
+  const [selectedPlaybackVersion, setSelectedPlaybackVersion] = useState("");
+  const [animatedPlaybackVersion, setAnimatedPlaybackVersion] = useState("");
   const [chatHistoryOpen, setChatHistoryOpen] = useState(true);
+  const previousPlanCount = useRef(0);
   const scenarioPlayback = useStore((s) => s.scenarioPlayback);
   const setScenarioPlayback = useStore((s) => s.setScenarioPlayback);
   const latestPlan = planVersions[planVersions.length - 1];
+  const selectedPlaybackPlan = planVersions.find((entry) => entry.version === selectedPlaybackVersion) ?? latestPlan;
+
+  useEffect(() => {
+    if (!latestPlan) return;
+    if (planVersions.length > previousPlanCount.current) {
+      setSelectedPlaybackVersion(latestPlan.version);
+    }
+    const selectedPlanStillExists = planVersions.some((entry) => entry.version === selectedPlaybackVersion);
+    if (!selectedPlanStillExists) {
+      setSelectedPlaybackVersion(latestPlan.version);
+    }
+    previousPlanCount.current = planVersions.length;
+  }, [latestPlan, planVersions, selectedPlaybackVersion]);
   const context = useMemo<MissionContextSummary>(() => {
     const preset = REGION_PRESETS[region];
     return {
@@ -158,6 +174,7 @@ export function MissionChat({ onClose }: { onClose: () => void }) {
       if (response.plan) {
         setPlanVersions((items) => [...items, makeNextPlanVersion(items, response.brief, response.plan!)]);
         setScenarioPlayback(null);
+        setAnimatedPlaybackVersion("");
       }
       setMessages((items) => [...items, { role: "assistant", content: response.reply }]);
     } catch {
@@ -315,11 +332,21 @@ export function MissionChat({ onClose }: { onClose: () => void }) {
           </div>
         )}
 
-        {latestPlan && (
+        {selectedPlaybackPlan && (
           <div className="playback-controls">
           <div>
-            <span>Latest operational plan</span>
-            <strong>{latestPlan.version}</strong>
+            <span>Plan to animate</span>
+            <select
+              aria-label="Plan to animate"
+              value={selectedPlaybackPlan.version}
+              onChange={(event) => setSelectedPlaybackVersion(event.target.value)}
+            >
+              {planVersions.map((entry) => (
+                <option key={entry.version} value={entry.version}>
+                  Operational plan {entry.version}
+                </option>
+              ))}
+            </select>
           </div>
           <button
             type="button"
@@ -328,7 +355,8 @@ export function MissionChat({ onClose }: { onClose: () => void }) {
               setPlaybackPending(true);
               setPlaybackError("");
               try {
-                setScenarioPlayback(await api.playback(latestPlan.brief, context, latestPlan.plan));
+                setScenarioPlayback(await api.playback(selectedPlaybackPlan.brief, context, selectedPlaybackPlan.plan));
+                setAnimatedPlaybackVersion(selectedPlaybackPlan.version);
               } catch {
                 setPlaybackError("Map playback could not be generated.");
               } finally {
@@ -336,7 +364,11 @@ export function MissionChat({ onClose }: { onClose: () => void }) {
               }
             }}
           >
-            {playbackPending ? "Building playback..." : scenarioPlayback ? "Refresh playback" : "Animate on map"}
+            {playbackPending
+              ? "Building playback..."
+              : scenarioPlayback && animatedPlaybackVersion === selectedPlaybackPlan.version
+                ? "Refresh playback"
+                : "Animate on map"}
           </button>
           </div>
         )}
