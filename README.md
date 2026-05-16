@@ -49,16 +49,21 @@ API_KEY_MARITIME=...   # AISStream API key (server-side only)
 API_KEY_MML=...        # optional: MML road data; app falls back to OSM roads without it
 API_KEY_N2YO=...       # optional: live satellite tracking
 API_KEY_OPENCELL=...   # optional: OpenCellID tower data
-MODEL_PROVIDER=gemini   # use `ollama` for local-only experiments
-GEMINI_API_KEY=...      # hosted mission AI for deployment
-GEMINI_MODEL=gemini-2.5-flash
+CONFIDENTIALMIND_BASE_URL=... # model endpoint base URL, without trailing `/v1`
+CONFIDENTIALMIND_API_KEY=...  # bearer token for the endpoint
+CONFIDENTIALMIND_MODEL=...    # model id returned by the endpoint's `/v1/models`
 ```
+
+For convenience, the backend also accepts the ConfidentialMind starter repo's
+original `BASE_URL`, `API_KEY`, and `MODEL_NAME` variable names as aliases.
 
 `.env` is gitignored. Secrets never reach the browser for backend-only keys.
 
-The app works without
-optional keys by using open-data fallbacks where available; AISStream and N2YO
-remain disabled until their keys are configured.
+The app works without optional keys by using open-data fallbacks where available;
+AISStream and N2YO remain disabled until their keys are configured. Mission chat
+uses ConfidentialMind's OpenAI-compatible model endpoint; if the three
+`CONFIDENTIALMIND_*` values are absent, the backend falls back to its built-in
+deterministic planning response.
 
 Deployment instructions are in [infra/deployment.md](infra/deployment.md).
 

@@ -1,15 +1,16 @@
-import { FormEvent, useMemo, useState } from "react";
+import { FormEvent, KeyboardEvent, useEffect, useMemo, useRef, useState } from "react";
 import ReactMarkdown from "react-markdown";
 import { api, type MissionBrief, type MissionContextSummary, type MissionPlan, type MissionPlanningStatus } from "../api";
 import { REGION_PRESETS, useStore } from "../store";
 
 type Message = { role: "assistant" | "user"; content: string };
+type PlanVersion = { version: string; brief: MissionBrief; plan: MissionPlan };
 const EXAMPLE_BRIEF = {
-  objective: "Secure the main ferry corridor and maintain freedom of movement between key islands.",
-  endState: "Friendly forces control the corridor, civilians remain protected, and logistics can move safely.",
-  forces: "One infantry company, two patrol boats, engineer support, and small UAV ISR.",
-  constraints: "Minimize civilian disruption, avoid damage to bridges, and keep weapons tight near settlements.",
-  timeline: "Complete initial control within 24 hours and sustain for 72 hours.",
+  objective: "Evacuate civilians from Saltvik to Turku",
+  endState: "Save civilians",
+  forces: "Ships and transportation aircrafts.",
+  constraints: "Stormy weather",
+  timeline: "2 hours",
 };
 
 export function MissionChat({ onClose }: { onClose: () => void }) {
@@ -32,19 +33,40 @@ export function MissionChat({ onClose }: { onClose: () => void }) {
     constraints: "",
     timeline: "",
   });
-  const [plan, setPlan] = useState<MissionPlan>();
+  const [planVersions, setPlanVersions] = useState<PlanVersion[]>([]);
   const [messages, setMessages] = useState<Message[]>([
     {
       role: "assistant",
       content: "Fill in the starter brief below. I will ask follow-up questions where the plan is still thin.",
     },
   ]);
-  const [planInserted, setPlanInserted] = useState(false);
   const [draft, setDraft] = useState("");
   const [pending, setPending] = useState(false);
   const [started, setStarted] = useState(false);
   const [planningStatus, setPlanningStatus] = useState<MissionPlanningStatus>();
   const [draftPlan, setDraftPlan] = useState("");
+  const [playbackPending, setPlaybackPending] = useState(false);
+  const [playbackError, setPlaybackError] = useState("");
+  const [selectedPlaybackVersion, setSelectedPlaybackVersion] = useState("");
+  const [animatedPlaybackVersion, setAnimatedPlaybackVersion] = useState("");
+  const [chatHistoryOpen, setChatHistoryOpen] = useState(true);
+  const previousPlanCount = useRef(0);
+  const scenarioPlayback = useStore((s) => s.scenarioPlayback);
+  const setScenarioPlayback = useStore((s) => s.setScenarioPlayback);
+  const latestPlan = planVersions[planVersions.length - 1];
+  const selectedPlaybackPlan = planVersions.find((entry) => entry.version === selectedPlaybackVersion) ?? latestPlan;
+
+  useEffect(() => {
+    if (!latestPlan) return;
+    if (planVersions.length > previousPlanCount.current) {
+      setSelectedPlaybackVersion(latestPlan.version);
+    }
+    const selectedPlanStillExists = planVersions.some((entry) => entry.version === selectedPlaybackVersion);
+    if (!selectedPlanStillExists) {
+      setSelectedPlaybackVersion(latestPlan.version);
+    }
+    previousPlanCount.current = planVersions.length;
+  }, [latestPlan, planVersions, selectedPlaybackVersion]);
   const context = useMemo<MissionContextSummary>(() => {
     const preset = REGION_PRESETS[region];
     return {
@@ -109,6 +131,30 @@ export function MissionChat({ onClose }: { onClose: () => void }) {
         .filter((pass) => new Date(pass.startUTC) > new Date())
         .slice(0, 6)
         .map((pass) => `${pass.satName} (${pass.category}) at ${pass.startUTC}`) ?? [],
+      mapAnchors: [
+        ...(population?.places
+          .slice()
+          .sort((a, b) => b.population - a.population)
+          .slice(0, 40)
+          .map((place) => ({
+            id: `population-${place.name.toLowerCase().replace(/[^a-z0-9]+/g, "-")}`,
+            label: place.name,
+            kind: "population" as const,
+            lon: place.lon,
+            lat: place.lat,
+          })) ?? []),
+        ...(chokepoints?.nodes
+          .slice()
+          .sort((a, b) => b.normalizedScore - a.normalizedScore)
+          .slice(0, 6)
+          .map((node, index) => ({
+            id: `chokepoint-${index + 1}`,
+            label: node.roadNames.join(" / ") || `Chokepoint ${index + 1}`,
+            kind: "chokepoint" as const,
+            lon: node.lon,
+            lat: node.lat,
+          })) ?? []),
+      ],
     };
   }, [activeBbox, chokepoints, digiroad, light, mcoo, osm, population, region, satellite, vessels, weather]);
 
@@ -126,8 +172,9 @@ export function MissionChat({ onClose }: { onClose: () => void }) {
       const response = await api.chatStream(next, brief, context, "chat", setPlanningStatus, (draft) => setDraftPlan(draft.content));
       setBrief(response.brief);
       if (response.plan) {
-        setPlan(response.plan);
-        if (!planInserted) setPlanInserted(true);
+        setPlanVersions((items) => [...items, makeNextPlanVersion(items, response.brief, response.plan!)]);
+        setScenarioPlayback(null);
+        setAnimatedPlaybackVersion("");
       }
       setMessages((items) => [...items, { role: "assistant", content: response.reply }]);
     } catch {
@@ -135,7 +182,7 @@ export function MissionChat({ onClose }: { onClose: () => void }) {
         ...items,
         {
           role: "assistant",
-          content: "Mission chat is unavailable. Check that the backend is running and that Ollama is available if you want model-generated plans.",
+          content: "Mission chat is unavailable. Check that the backend is running and that ConfidentialMind is configured if you want model-generated plans.",
         },
       ]);
     } finally {
@@ -143,6 +190,12 @@ export function MissionChat({ onClose }: { onClose: () => void }) {
       setPlanningStatus(undefined);
       setDraftPlan("");
     }
+  }
+
+  function submitOnEnter(event: KeyboardEvent<HTMLTextAreaElement>) {
+    if (event.key !== "Enter" || event.shiftKey) return;
+    event.preventDefault();
+    event.currentTarget.form?.requestSubmit();
   }
 
   async function submitStarterBrief(event: FormEvent) {
@@ -166,8 +219,7 @@ export function MissionChat({ onClose }: { onClose: () => void }) {
       const response = await api.chatStream(starterMessage, brief, context, "plan", setPlanningStatus, (draft) => setDraftPlan(draft.content));
       setBrief(response.brief);
       if (response.plan) {
-        setPlan(response.plan);
-        if (!planInserted) setPlanInserted(true);
+        setPlanVersions((items) => [...items, makeNextPlanVersion(items, response.brief, response.plan!)]);
       }
       setMessages((items) => [...items, { role: "assistant", content: response.reply }]);
       setStarted(true);
@@ -176,7 +228,7 @@ export function MissionChat({ onClose }: { onClose: () => void }) {
         ...items,
         {
           role: "assistant",
-          content: "Mission chat is unavailable. Check that the backend is running and that Ollama is available if you want model-generated plans.",
+          content: "Mission chat is unavailable. Check that the backend is running and that ConfidentialMind is configured if you want model-generated plans.",
         },
       ]);
     } finally {
@@ -206,23 +258,34 @@ export function MissionChat({ onClose }: { onClose: () => void }) {
         </div>
       </div>
 
-      <div className="messages">
-        {messages.map((message, index) => (
-          <div className="message-block" key={`${message.role}-${index}`}>
-            {message.role === "assistant" ? (
-              <div className="assistant markdown-message">
-                <ReactMarkdown>{message.content}</ReactMarkdown>
-              </div>
-            ) : (
-              <p className="user">{message.content}</p>
-            )}
-            {planInserted && plan && message.role === "user" && messages.findIndex((item) => item.role === "user") === index && (
-              <PlanSummary plan={plan} />
-            )}
-          </div>
-        ))}
-        {!started && (
-          <form className="starter-brief-form" onSubmit={submitStarterBrief}>
+      <div className="chat-main">
+        <div className={`chat-history ${chatHistoryOpen ? "" : "collapsed"}`}>
+          <button
+            className="chat-history-toggle"
+            type="button"
+            aria-expanded={chatHistoryOpen}
+            onClick={() => setChatHistoryOpen((open) => !open)}
+          >
+            <span>Chat history</span>
+            <strong>{chatHistoryOpen ? "v" : ">"}</strong>
+          </button>
+          {chatHistoryOpen && (
+            <div className="messages">
+              {messages.map((message, index) => (
+                <div className="message-block" key={`${message.role}-${index}`}>
+                  {message.role === "assistant" ? (
+                    <div className="assistant markdown-message">
+                      <ReactMarkdown>{message.content}</ReactMarkdown>
+                    </div>
+                  ) : (
+                    <p className="user">{message.content}</p>
+                  )}
+                </div>
+              ))}
+            </div>
+          )}
+          {!started && (
+            <form className="starter-brief-form" onSubmit={submitStarterBrief}>
             <div className="starter-form-actions">
               <span>Starter brief</span>
               <button
@@ -248,32 +311,91 @@ export function MissionChat({ onClose }: { onClose: () => void }) {
               </label>
             ))}
             <button disabled={pending}>Start planning</button>
-          </form>
-        )}
-      </div>
+            </form>
+          )}
+        </div>
 
-      {pending && planningStatus && (
-        <div className="planning-progress" aria-live="polite">
+        {pending && planningStatus && (
+          <div className="planning-progress" aria-live="polite">
           <div>
             <span>Planning</span>
             <strong>{planningStatus.label}</strong>
           </div>
           <progress value={planningStatus.progress} max={100} />
-        </div>
-      )}
+          </div>
+        )}
 
-      {pending && draftPlan && (
-        <div className="draft-plan">
+        {pending && draftPlan && (
+          <div className="draft-plan">
           <h3>Live Draft</h3>
           <pre>{draftPlan}</pre>
-        </div>
-      )}
+          </div>
+        )}
+
+        {selectedPlaybackPlan && (
+          <div className="playback-controls">
+          <div>
+            <span>Plan to animate</span>
+            <select
+              aria-label="Plan to animate"
+              value={selectedPlaybackPlan.version}
+              onChange={(event) => setSelectedPlaybackVersion(event.target.value)}
+            >
+              {planVersions.map((entry) => (
+                <option key={entry.version} value={entry.version}>
+                  Operational plan {entry.version}
+                </option>
+              ))}
+            </select>
+          </div>
+          <button
+            type="button"
+            disabled={playbackPending}
+            onClick={async () => {
+              setPlaybackPending(true);
+              setPlaybackError("");
+              try {
+                setScenarioPlayback(await api.playback(selectedPlaybackPlan.brief, context, selectedPlaybackPlan.plan));
+                setAnimatedPlaybackVersion(selectedPlaybackPlan.version);
+              } catch {
+                setPlaybackError("Map playback could not be generated.");
+              } finally {
+                setPlaybackPending(false);
+              }
+            }}
+          >
+            {playbackPending
+              ? "Building playback..."
+              : scenarioPlayback && animatedPlaybackVersion === selectedPlaybackPlan.version
+                ? "Refresh playback"
+                : "Animate on map"}
+          </button>
+          </div>
+        )}
+
+        {playbackError && <p className="playback-error">{playbackError}</p>}
+
+        {planVersions.length > 0 && (
+          <div className="plan-history">
+          {planVersions.map((entry) => (
+            <PlanSummary
+              key={entry.version}
+              brief={entry.brief}
+              context={context}
+              plan={entry.plan}
+              version={entry.version}
+            />
+          ))}
+          </div>
+        )}
+      </div>
 
       {started && (
         <form className="chat-form" onSubmit={submit}>
           <textarea
             value={draft}
             onChange={(event) => setDraft(event.target.value)}
+            onKeyDown={submitOnEnter}
             placeholder="Add detail or answer the next question..."
           />
           <button aria-label="Send message" disabled={pending}>
@@ -286,10 +408,25 @@ export function MissionChat({ onClose }: { onClose: () => void }) {
   );
 }
 
-function PlanSummary({ plan }: { plan: MissionPlan }) {
+function PlanSummary({
+  brief,
+  context,
+  plan,
+  version,
+}: {
+  brief: MissionBrief;
+  context: MissionContextSummary;
+  plan: MissionPlan;
+  version: string;
+}) {
   return (
     <div className="plan-summary">
-      <h3>Initial Plan</h3>
+      <div className="plan-summary-header">
+        <h3>Operational Plan {version}</h3>
+        <button type="button" onClick={() => downloadPlanPdf(brief, context, plan, version)}>
+          Export PDF
+        </button>
+      </div>
       <p>{plan.summary}</p>
       <ul>
         {plan.recommendedApproach.map((item) => <li key={item}>{item}</li>)}
@@ -300,4 +437,131 @@ function PlanSummary({ plan }: { plan: MissionPlan }) {
       </ul>
     </div>
   );
+}
+
+function downloadPlanPdf(brief: MissionBrief, context: MissionContextSummary, plan: MissionPlan, version: string) {
+  const lines = [
+    `Operational Plan ${version}`,
+    `Region: ${context.regionName}`,
+    `Generated: ${new Date().toLocaleString()}`,
+    "",
+    "Mission Brief",
+    `Objective: ${brief.objective ?? "Not provided"}`,
+    `Desired end state: ${brief.endState ?? "Not provided"}`,
+    `Available forces: ${brief.forces ?? "Not provided"}`,
+    `Constraints / ROE: ${brief.constraints ?? "Not provided"}`,
+    `Timeline: ${brief.timeline ?? "Not provided"}`,
+    "",
+    "Summary",
+    plan.summary,
+    "",
+    "Recommended Approach",
+    ...plan.recommendedApproach.map((item, index) => `${index + 1}. ${item}`),
+    "",
+    "Key Risks",
+    ...plan.keyRisks.map((item) => `- ${item}`),
+    "",
+    "Data Used",
+    ...plan.dataUsed.map((item) => `- ${item}`),
+  ];
+
+  const pdf = buildTextPdf(lines);
+  const url = URL.createObjectURL(new Blob([pdf], { type: "application/pdf" }));
+  const anchor = document.createElement("a");
+  anchor.href = url;
+  anchor.download = `${slugify(context.regionName)}-operational-plan-${version}.pdf`;
+  anchor.click();
+  URL.revokeObjectURL(url);
+}
+
+function makeNextPlanVersion(items: PlanVersion[], brief: MissionBrief, plan: MissionPlan): PlanVersion {
+  return {
+    version: `v1.${items.length + 1}`,
+    brief: { ...brief },
+    plan,
+  };
+}
+
+function buildTextPdf(lines: string[]): string {
+  const wrappedLines = lines.flatMap((line) => wrapPdfLine(line, 88));
+  const pages = chunk(wrappedLines, 48);
+  const objects: string[] = [];
+  const pageObjectIds: number[] = [];
+
+  objects.push("<< /Type /Catalog /Pages 2 0 R >>");
+  objects.push("");
+  objects.push("<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>");
+
+  for (const pageLines of pages) {
+    const pageObjectId = objects.length + 1;
+    const contentObjectId = pageObjectId + 1;
+    pageObjectIds.push(pageObjectId);
+    objects.push(`<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 3 0 R >> >> /Contents ${contentObjectId} 0 R >>`);
+
+    const content = [
+      "BT",
+      "/F1 11 Tf",
+      "50 742 Td",
+      ...pageLines.flatMap((line, index) => [
+        index === 0 ? `(${escapePdfText(line)}) Tj` : "0 -14 Td",
+        ...(index === 0 ? [] : [`(${escapePdfText(line)}) Tj`]),
+      ]),
+      "ET",
+    ].join("\n");
+    objects.push(`<< /Length ${content.length} >>\nstream\n${content}\nendstream`);
+  }
+
+  objects[1] = `<< /Type /Pages /Kids [${pageObjectIds.map((id) => `${id} 0 R`).join(" ")}] /Count ${pageObjectIds.length} >>`;
+
+  let body = "%PDF-1.4\n";
+  const offsets = [0];
+  objects.forEach((object, index) => {
+    offsets.push(body.length);
+    body += `${index + 1} 0 obj\n${object}\nendobj\n`;
+  });
+  const xrefOffset = body.length;
+  body += `xref\n0 ${objects.length + 1}\n0000000000 65535 f \n`;
+  body += offsets
+    .slice(1)
+    .map((offset) => `${String(offset).padStart(10, "0")} 00000 n \n`)
+    .join("");
+  body += `trailer\n<< /Size ${objects.length + 1} /Root 1 0 R >>\nstartxref\n${xrefOffset}\n%%EOF`;
+  return body;
+}
+
+function wrapPdfLine(line: string, width: number): string[] {
+  if (!line) return [""];
+  const words = line.replace(/[^\x20-\x7E]/g, "?").split(/\s+/);
+  const result: string[] = [];
+  let current = "";
+  for (const word of words) {
+    const next = current ? `${current} ${word}` : word;
+    if (next.length <= width) {
+      current = next;
+      continue;
+    }
+    if (current) result.push(current);
+    current = word;
+  }
+  if (current) result.push(current);
+  return result;
+}
+
+function escapePdfText(value: string): string {
+  return value.replace(/[()\\]/g, "\\$&");
+}
+
+function slugify(value: string): string {
+  return value
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/(^-|-$)/g, "") || "mission";
+}
+
+function chunk<T>(items: T[], size: number): T[][] {
+  const pages: T[][] = [];
+  for (let index = 0; index < items.length; index += size) {
+    pages.push(items.slice(index, index + size));
+  }
+  return pages;
 }

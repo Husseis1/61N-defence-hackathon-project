@@ -12,6 +12,7 @@ import type {
   OsmFeatureCollection,
   PopulationAnalysis,
   SatelliteAnalysis,
+  ScenarioPlayback,
   TargetRegion,
   WeatherAnalysis,
 } from "@ipb/shared";
@@ -142,6 +143,9 @@ interface AppState {
   celltowers: CellTowerAnalysis | null;
   setCelltowers: (ct: CellTowerAnalysis | null) => void;
 
+  scenarioPlayback: ScenarioPlayback | null;
+  setScenarioPlayback: (playback: ScenarioPlayback | null) => void;
+
   /** Set of composite tower keys currently selected by the user. */
   selectedTowerKeys: Set<string>;
   toggleTowerSelection: (key: string) => void;
@@ -247,6 +251,9 @@ export const useStore = create<AppState>((set) => ({
   setChokepoints: (ch) => set({ chokepoints: ch }),
   celltowers: null,
   setCelltowers: (ct) => set({ celltowers: ct }),
+
+  scenarioPlayback: null,
+  setScenarioPlayback: (playback) => set({ scenarioPlayback: playback }),
 
   selectedTowerKeys: new Set<string>(),
   toggleTowerSelection: (key) =>
