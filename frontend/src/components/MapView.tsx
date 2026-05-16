@@ -1,11 +1,15 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import maplibregl, { Map as MlMap } from "maplibre-gl";
 import { MapboxOverlay } from "@deck.gl/mapbox";
-import { GeoJsonLayer, IconLayer, ScatterplotLayer, PathLayer } from "@deck.gl/layers";
+import { GeoJsonLayer, IconLayer, ScatterplotLayer, PathLayer, PolygonLayer } from "@deck.gl/layers";
 import { HeatmapLayer } from "@deck.gl/aggregation-layers";
-import type { Feature, FeatureCollection } from "geojson";
-import type { PopulatedPlace, SatellitePosition } from "@ipb/shared";
+import MapboxDraw from "@mapbox/mapbox-gl-draw";
+import "@mapbox/mapbox-gl-draw/dist/mapbox-gl-draw.css";
+import * as turf from "@turf/turf";
+import type { Feature, FeatureCollection, Polygon } from "geojson";
+import type { BBox, ChokepointEdge, ChokepointNode, DigiroadBridge, DigiroadSegment, McooCell, PopulatedPlace, SatellitePosition } from "@ipb/shared";
 import { useStore, REGION_PRESETS } from "../store";
+import { api } from "../api";
 
 const STYLE_URL = "https://tiles.openfreemap.org/styles/liberty";
 
@@ -13,6 +17,7 @@ export function MapView() {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const mapRef = useRef<MlMap | null>(null);
   const overlayRef = useRef<MapboxOverlay | null>(null);
+  const drawRef = useRef<MapboxDraw | null>(null);
 
   const region = useStore((s) => s.region);
   const layers = useStore((s) => s.layers);
@@ -20,6 +25,20 @@ export function MapView() {
   const vessels = useStore((s) => s.vessels);
   const satellite = useStore((s) => s.satellite);
   const population = useStore((s) => s.population);
+  const mcoo = useStore((s) => s.mcoo);
+  const setMcoo = useStore((s) => s.setMcoo);
+  const digiroad = useStore((s) => s.digiroad);
+  const chokepoints = useStore((s) => s.chokepoints);
+  const analysisMode = useStore((s) => s.analysisMode);
+  const setCustomAoPolygon = useStore((s) => s.setCustomAoPolygon);
+  const setActiveBbox = useStore((s) => s.setActiveBbox);
+  const setAnalysisMode = useStore((s) => s.setAnalysisMode);
+
+  const [mcooZoomOk, setMcooZoomOk] = useState(true);
+
+  // Refs for debounced viewport-based MCOO refetch.
+  const mcooTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const mcooVersionRef = useRef(0);
 
   // Initialize the map once.
   useEffect(() => {
@@ -37,57 +56,148 @@ export function MapView() {
     const overlay = new MapboxOverlay({ interleaved: false, layers: [] });
     map.addControl(overlay as unknown as maplibregl.IControl);
 
+    // ── Drawing tool ──────────────────────────────────────────────
+    const draw = new MapboxDraw({
+      displayControlsDefault: false,
+      controls: { polygon: true, trash: true },
+    });
+    map.addControl(draw as unknown as maplibregl.IControl, "top-left");
+
+    function handleDrawChange() {
+      const fc = draw.getAll();
+      if (fc.features.length > 0) {
+        const poly = fc.features[fc.features.length - 1] as Feature<Polygon>;
+        // Delete any older polygons, keep only the latest.
+        for (let i = 0; i < fc.features.length - 1; i++) {
+          draw.delete(fc.features[i].id as string);
+        }
+        useStore.getState().setCustomAoPolygon(poly);
+        const bbox = turf.bbox(poly) as BBox;
+        useStore.getState().setActiveBbox(bbox);
+        useStore.getState().setAnalysisMode("custom");
+      }
+    }
+
+    function handleDrawDelete() {
+      const fc = draw.getAll();
+      if (fc.features.length === 0) {
+        // Revert to current preset
+        const st = useStore.getState();
+        st.setCustomAoPolygon(null);
+        st.setActiveBbox(REGION_PRESETS[st.region].bbox);
+        st.setAnalysisMode("preset");
+      }
+    }
+
+    map.on("draw.create", handleDrawChange);
+    map.on("draw.update", handleDrawChange);
+    map.on("draw.delete", handleDrawDelete);
+
+    map.on("zoom", () => setMcooZoomOk(map.getZoom() >= 7));
+
+    // ── Viewport-based MCOO refetching ────────────────────────────
+    function refreshMcoo() {
+      const zoom = map.getZoom();
+      if (zoom < 7) return;
+      const bounds = map.getBounds();
+      const sw = bounds.getSouthWest();
+      const ne = bounds.getNorthEast();
+      const bbox: BBox = [sw.lng, sw.lat, ne.lng, ne.lat];
+
+      const latSpan = ne.lat - sw.lat;
+      const lonSpan = ne.lng - sw.lng;
+      const resolution = mcooResolution(zoom, latSpan, lonSpan);
+
+      const ver = ++mcooVersionRef.current;
+      api.mcoo(bbox, resolution)
+        .then((data) => { if (ver === mcooVersionRef.current) setMcoo(data); })
+        .catch(() => {});
+    }
+
+    map.on("moveend", () => {
+      if (mcooTimerRef.current) clearTimeout(mcooTimerRef.current);
+      mcooTimerRef.current = setTimeout(refreshMcoo, 800);
+    });
+
     mapRef.current = map;
     overlayRef.current = overlay;
+    drawRef.current = draw;
 
     return () => {
+      if (mcooTimerRef.current) clearTimeout(mcooTimerRef.current);
       map.remove();
       mapRef.current = null;
       overlayRef.current = null;
+      drawRef.current = null;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // Fly to new region when the user changes presets.
+  // Fly to new region when the user changes presets; clear drawn polygon.
   useEffect(() => {
     const map = mapRef.current;
     if (!map) return;
-    const preset = REGION_PRESETS[region];
-    map.flyTo({ center: preset.center, zoom: preset.zoom, essential: true });
-  }, [region]);
-
-  // Update deck.gl layers whenever data or visibility changes.
-  useEffect(() => {
-    const overlay = overlayRef.current;
-    if (!overlay) return;
-
-    const deckLayers: any[] = [];
-
-    // Population density heatmap (rendered first = underneath other layers)
-    if (layers.population && population?.places.length) {
-      deckLayers.push(
-        new HeatmapLayer({
-          id: "population-heatmap",
-          data: population.places,
-          getPosition: (d: PopulatedPlace) => [d.lon, d.lat] as [number, number],
-          getWeight: (d: PopulatedPlace) => d.population,
-          radiusPixels: 60,
-          intensity: 1,
-          threshold: 0.05,
-          colorRange: [
-            [255, 255, 178],
-            [254, 204, 92],
-            [253, 141, 60],
-            [240, 59, 32],
-            [189, 0, 38],
-            [128, 0, 38],
-          ],
-        }),
-      );
+    if (analysisMode === "preset") {
+      const preset = REGION_PRESETS[region];
+      map.flyTo({ center: preset.center, zoom: preset.zoom, essential: true });
+      drawRef.current?.deleteAll();
     }
+  }, [region, analysisMode]);
 
+  // ── Memoised per-dataset deck.gl layers ────────────────────────
+  // Each layer group only rebuilds when its own data changes, so AIS
+  // polling no longer forces MCOO / roads / satellite re-creation.
+
+  const mcooLayer = useMemo(() => {
+    if (!(layers.mcoo && mcoo?.grid.length && mcooZoomOk)) return [];
+    return [
+      new PolygonLayer({
+        id: "mcoo-grid",
+        data: mcoo.grid,
+        getPolygon: (d: McooCell) => [
+          [d.bounds[0], d.bounds[1]],
+          [d.bounds[2], d.bounds[1]],
+          [d.bounds[2], d.bounds[3]],
+          [d.bounds[0], d.bounds[3]],
+        ],
+        getFillColor: (d: McooCell) => mcooColor(d.classification),
+        getLineColor: [0, 0, 0, 20],
+        getLineWidth: 1,
+        lineWidthMinPixels: 0.5,
+        filled: true,
+        stroked: true,
+        pickable: true,
+      }),
+    ];
+  }, [layers.mcoo, mcoo, mcooZoomOk]);
+
+  const popLayer = useMemo(() => {
+    if (!(layers.population && population?.places.length)) return [];
+    return [
+      new HeatmapLayer({
+        id: "population-heatmap",
+        data: population.places,
+        getPosition: (d: PopulatedPlace) => [d.lon, d.lat] as [number, number],
+        getWeight: (d: PopulatedPlace) => d.population,
+        radiusPixels: 60,
+        intensity: 1,
+        threshold: 0.05,
+        colorRange: [
+          [255, 255, 178],
+          [254, 204, 92],
+          [253, 141, 60],
+          [240, 59, 32],
+          [189, 0, 38],
+          [128, 0, 38],
+        ],
+      }),
+    ];
+  }, [layers.population, population]);
+
+  const osmLayers = useMemo(() => {
+    const out: any[] = [];
     if (layers.landuse && osm.landuse) {
-      deckLayers.push(
+      out.push(
         new GeoJsonLayer({
           id: "osm-landuse",
           data: osm.landuse as FeatureCollection,
@@ -99,9 +209,8 @@ export function MapView() {
         }),
       );
     }
-
     if (layers.roads && osm.roads) {
-      deckLayers.push(
+      out.push(
         new GeoJsonLayer({
           id: "osm-roads",
           data: osm.roads as FeatureCollection,
@@ -113,9 +222,8 @@ export function MapView() {
         }),
       );
     }
-
     if (layers.bridges && osm.bridges) {
-      deckLayers.push(
+      out.push(
         new GeoJsonLayer({
           id: "osm-bridges",
           data: osm.bridges as FeatureCollection,
@@ -130,9 +238,8 @@ export function MapView() {
         }),
       );
     }
-
     if (layers.infrastructure && osm.infrastructure) {
-      deckLayers.push(
+      out.push(
         new GeoJsonLayer({
           id: "osm-infra",
           data: osm.infrastructure as FeatureCollection,
@@ -145,67 +252,104 @@ export function MapView() {
         }),
       );
     }
+    return out;
+  }, [layers.landuse, layers.roads, layers.bridges, layers.infrastructure, osm]);
 
-    if (layers.ais && vessels.length > 0) {
-      deckLayers.push(
-        new IconLayer({
-          id: "ais-vessels",
-          data: vessels,
-          getPosition: (v) => v.position.geometry.coordinates as [number, number],
-          getSize: 16,
-          getColor: [78, 161, 255, 230],
-          getIcon: () => "marker",
-          iconAtlas:
-            "data:image/svg+xml;utf8," +
-            encodeURIComponent(
-              `<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32"><circle cx="16" cy="16" r="6" fill="white"/></svg>`,
-            ),
-          iconMapping: { marker: { x: 0, y: 0, width: 32, height: 32, mask: true } },
-          pickable: true,
-        }),
-      );
+  const aisLayer = useMemo(() => {
+    if (!(layers.ais && vessels.length > 0)) return [];
+    return [
+      new IconLayer({
+        id: "ais-vessels",
+        data: vessels,
+        getPosition: (v) => v.position.geometry.coordinates as [number, number],
+        getSize: 16,
+        getColor: [78, 161, 255, 230],
+        getIcon: () => "marker",
+        iconAtlas:
+          "data:image/svg+xml;utf8," +
+          encodeURIComponent(
+            `<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32"><circle cx="16" cy="16" r="6" fill="white"/></svg>`,
+          ),
+        iconMapping: { marker: { x: 0, y: 0, width: 32, height: 32, mask: true } },
+        pickable: true,
+      }),
+    ];
+  }, [layers.ais, vessels]);
+
+  const satLayers = useMemo(() => {
+    if (!(layers.satellites && satellite?.positions.length)) return [];
+    const tracksBySat = new Map<number, SatellitePosition[]>();
+    for (const pos of satellite.positions) {
+      let arr = tracksBySat.get(pos.satId);
+      if (!arr) { arr = []; tracksBySat.set(pos.satId, arr); }
+      arr.push(pos);
     }
+    const paths = Array.from(tracksBySat.entries()).map(([satId, positions]) => ({
+      satId,
+      satName: positions[0].satName,
+      path: positions.map((p) => [p.lon, p.lat]),
+    }));
+    const currentPositions = Array.from(tracksBySat.values()).map((arr) => arr[0]);
+    return [
+      new PathLayer({
+        id: "satellite-tracks",
+        data: paths,
+        getPath: (d) => d.path as [number, number][],
+        getColor: (d) => satTrackColor(d.satName),
+        getWidth: 2,
+        widthMinPixels: 2,
+        pickable: true,
+        jointRounded: true,
+        capRounded: true,
+      }),
+      new ScatterplotLayer({
+        id: "satellite-current-pos",
+        data: currentPositions,
+        getPosition: (d) => [d.lon, d.lat] as [number, number],
+        getFillColor: (d) => satTrackColor(d.satName),
+        getRadius: 6,
+        radiusMinPixels: 5,
+        radiusMaxPixels: 8,
+        pickable: true,
+        stroked: true,
+        getLineColor: [255, 255, 255, 200],
+        getLineWidth: 2,
+        lineWidthMinPixels: 1,
+      }),
+    ];
+  }, [layers.satellites, satellite]);
 
-    // Satellite ground-track paths (grouped by satId into path segments).
-    if (layers.satellites && satellite?.positions.length) {
-      const tracksBySat = new Map<number, SatellitePosition[]>();
-      for (const pos of satellite.positions) {
-        let arr = tracksBySat.get(pos.satId);
-        if (!arr) {
-          arr = [];
-          tracksBySat.set(pos.satId, arr);
-        }
-        arr.push(pos);
-      }
-      const paths = Array.from(tracksBySat.entries()).map(([satId, positions]) => ({
-        satId,
-        satName: positions[0].satName,
-        path: positions.map((p) => [p.lon, p.lat]),
-      }));
-      deckLayers.push(
+  const digiroadLayers = useMemo(() => {
+    if (!(layers.digiroad && digiroad)) return [];
+    const out: any[] = [];
+    if (digiroad.segments.length > 0) {
+      out.push(
         new PathLayer({
-          id: "satellite-tracks",
-          data: paths,
-          getPath: (d) => d.path as [number, number][],
-          getColor: (d) => satTrackColor(d.satName),
-          getWidth: 2,
-          widthMinPixels: 2,
+          id: "digiroad-roads",
+          data: digiroad.segments,
+          getPath: (d: DigiroadSegment) => d.geometry as [number, number][],
+          getColor: (d: DigiroadSegment) => digiroadRoadColor(d.roadClass),
+          getWidth: (d: DigiroadSegment) => digiroadRoadWidth(d.roadClass),
+          widthMinPixels: 1,
           pickable: true,
           jointRounded: true,
           capRounded: true,
         }),
       );
-      // Current position dot (first position of each satellite = "now").
-      const currentPositions = Array.from(tracksBySat.values()).map((arr) => arr[0]);
-      deckLayers.push(
+    }
+    if (digiroad.bridges.length > 0) {
+      out.push(
         new ScatterplotLayer({
-          id: "satellite-current-pos",
-          data: currentPositions,
-          getPosition: (d) => [d.lon, d.lat] as [number, number],
-          getFillColor: (d) => satTrackColor(d.satName),
-          getRadius: 6,
-          radiusMinPixels: 5,
-          radiusMaxPixels: 8,
+          id: "digiroad-bridges",
+          data: digiroad.bridges,
+          getPosition: (d: DigiroadBridge) => [d.lon, d.lat] as [number, number],
+          getFillColor: (d: DigiroadBridge) =>
+            d.loadCapacity != null && d.loadCapacity < 60
+              ? [255, 100, 60, 220]   // restricted bridge
+              : [255, 184, 74, 220],  // normal bridge
+          getRadius: 8,
+          radiusMinPixels: 4,
+          radiusMaxPixels: 12,
           pickable: true,
           stroked: true,
           getLineColor: [255, 255, 255, 200],
@@ -214,11 +358,77 @@ export function MapView() {
         }),
       );
     }
+    return out;
+  }, [layers.digiroad, digiroad]);
 
-    overlay.setProps({ layers: deckLayers });
-  }, [layers, osm, vessels, satellite, population]);
+  const chokepointLayers = useMemo(() => {
+    if (!(layers.chokepoints && chokepoints)) return [];
+    const out: any[] = [];
+    if (chokepoints.edges.length > 0) {
+      out.push(
+        new PathLayer({
+          id: "chokepoint-edges",
+          data: chokepoints.edges,
+          getPath: (d: ChokepointEdge) => d.path,
+          getColor: (d: ChokepointEdge) => chokepointEdgeColor(d.normalizedScore),
+          getWidth: (d: ChokepointEdge) => 2 + d.normalizedScore * 6,
+          widthMinPixels: 2,
+          pickable: true,
+          jointRounded: true,
+          capRounded: true,
+        }),
+      );
+    }
+    if (chokepoints.nodes.length > 0) {
+      out.push(
+        new ScatterplotLayer({
+          id: "chokepoint-nodes",
+          data: chokepoints.nodes,
+          getPosition: (d: ChokepointNode) => [d.lon, d.lat] as [number, number],
+          getFillColor: (d: ChokepointNode) => chokepointNodeColor(d.normalizedScore),
+          getRadius: (d: ChokepointNode) => 6 + d.normalizedScore * 14,
+          radiusMinPixels: 5,
+          radiusMaxPixels: 18,
+          pickable: true,
+          stroked: true,
+          getLineColor: [255, 255, 255, 220],
+          getLineWidth: 2,
+          lineWidthMinPixels: 1,
+        }),
+      );
+    }
+    return out;
+  }, [layers.chokepoints, chokepoints]);
+
+  // Push all memoised layers to the overlay in render order.
+  useEffect(() => {
+    const overlay = overlayRef.current;
+    if (!overlay) return;
+    overlay.setProps({
+      layers: [...mcooLayer, ...popLayer, ...osmLayers, ...digiroadLayers, ...chokepointLayers, ...aisLayer, ...satLayers],
+    });
+  }, [mcooLayer, popLayer, osmLayers, digiroadLayers, chokepointLayers, aisLayer, satLayers]);
 
   return <div ref={containerRef} className="map-container" style={{ width: "100%", height: "100%" }} />;
+}
+
+// --- MCOO resolution by zoom level ---
+// Maps zoom level to a target cell size, capped at MAX_CELLS total.
+
+function mcooResolution(zoom: number, latSpan: number, lonSpan: number): number {
+  // Target cell size in degrees (~real-world metres at 60°N):
+  let target: number;
+  if (zoom >= 13) target = 0.0005;      // ~50 m
+  else if (zoom >= 12) target = 0.001;   // ~100 m
+  else if (zoom >= 11) target = 0.002;   // ~200 m
+  else if (zoom >= 10) target = 0.005;   // ~500 m
+  else if (zoom >= 9) target = 0.01;     // ~1 km
+  else target = 0.02;                     // ~2 km
+
+  // Never exceed ~1 500 cells to keep response times reasonable.
+  const MAX_CELLS = 1500;
+  const minRes = Math.sqrt((latSpan * lonSpan) / MAX_CELLS);
+  return Math.max(target, minRes);
 }
 
 // --- styling helpers ---
@@ -280,4 +490,51 @@ function satTrackColor(name: string): [number, number, number, number] {
   if (n.includes("NOAA") || n.includes("METOP")) return [100, 180, 255, 220]; // Weather = blue
   if (n.includes("ISS") || n.includes("STATION")) return [255, 200, 80, 220]; // ISS = gold
   return [200, 180, 255, 200]; // Other = lavender
+}
+
+function mcooColor(c: string): [number, number, number, number] {
+  switch (c) {
+    case "go":      return [76, 175, 80, 90];
+    case "slow-go": return [255, 193, 7, 110];
+    case "no-go":   return [244, 67, 54, 130];
+    default:        return [128, 128, 128, 60];
+  }
+}
+
+function digiroadRoadColor(roadClass: number): [number, number, number, number] {
+  switch (roadClass) {
+    case 1: return [255, 80, 60, 230];    // Motorway
+    case 2: return [255, 140, 60, 230];   // Trunk road
+    case 3: return [255, 200, 80, 220];   // Regional main road
+    case 4: return [220, 220, 130, 210];  // Connecting road
+    case 5: return [200, 200, 200, 200];  // Minor connecting road
+    case 6: return [180, 180, 220, 190];  // Street
+    default: return [150, 150, 150, 160]; // Private/forest/path
+  }
+}
+
+function digiroadRoadWidth(roadClass: number): number {
+  switch (roadClass) {
+    case 1: return 5;
+    case 2: return 4;
+    case 3: return 3;
+    case 4: return 2;
+    default: return 1;
+  }
+}
+
+/** Chokepoint node color: yellow → red by normalized centrality. */
+function chokepointNodeColor(norm: number): [number, number, number, number] {
+  const r = Math.round(255);
+  const g = Math.round(255 * (1 - norm * 0.7));
+  const b = Math.round(60 * (1 - norm));
+  return [r, g, b, 230];
+}
+
+/** Chokepoint edge color: orange → red by normalized centrality. */
+function chokepointEdgeColor(norm: number): [number, number, number, number] {
+  const r = Math.round(255);
+  const g = Math.round(180 * (1 - norm * 0.7));
+  const b = Math.round(40);
+  return [r, g, b, Math.round(150 + norm * 80)];
 }

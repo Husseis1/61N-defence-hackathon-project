@@ -1,7 +1,10 @@
 import type {
   AisVessel,
+  ChokepointAnalysis,
   DataSourceStatus,
+  DigiroadAnalysis,
   LightTableEntry,
+  McooAnalysis,
   OsmFeatureCollection,
   PopulationAnalysis,
   SatelliteAnalysis,
@@ -32,4 +35,12 @@ export const api = {
     getJson<SatelliteAnalysis>(`/api/satellite/passes?${bboxQ(bbox)}&days=${days}&minEl=10`),
   population: (bbox: BBox) =>
     getJson<PopulationAnalysis>(`/api/population?${bboxQ(bbox)}`),
+  mcoo: (bbox: BBox, resolution?: number) =>
+    getJson<McooAnalysis>(
+      `/api/mcoo?${bboxQ(bbox)}${resolution ? `&resolution=${resolution}` : ""}`
+    ),
+  digiroad: (bbox: BBox) =>
+    getJson<DigiroadAnalysis>(`/api/digiroad?${bboxQ(bbox)}`),
+  chokepoints: (bbox: BBox) =>
+    getJson<ChokepointAnalysis>(`/api/chokepoints?${bboxQ(bbox)}`),
 };

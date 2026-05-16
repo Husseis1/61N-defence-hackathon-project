@@ -3,6 +3,7 @@ import type { BBox, OsmFeatureCollection } from "@ipb/shared";
 import type { Feature, FeatureCollection, Geometry } from "geojson";
 import { sourceTracker } from "../lib/sourceTracker.js";
 import { parseBbox } from "../lib/bbox.js";
+import { cache, TTL, TtlCache } from "../lib/cache.js";
 
 const OVERPASS_URL = "https://overpass-api.de/api/interpreter";
 
@@ -85,17 +86,32 @@ function overpassToGeoJson(data: OverpassResponse): Feature<Geometry>[] {
 }
 
 async function fetchOverpass(query: string): Promise<OverpassResponse> {
-  const res = await fetch(OVERPASS_URL, {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/x-www-form-urlencoded",
-      Accept: "application/json",
-      "User-Agent": "ipb-automation/0.1 (61N hackathon)",
-    },
-    body: `data=${encodeURIComponent(query)}`,
-  });
-  if (!res.ok) throw new Error(`Overpass HTTP ${res.status}`);
-  return (await res.json()) as OverpassResponse;
+  // Retry with exponential backoff on 429 / 502 / 504.
+  let lastErr: Error | null = null;
+  for (let attempt = 0; attempt < 3; attempt++) {
+    if (attempt > 0) await new Promise((r) => setTimeout(r, 1000 * attempt));
+    try {
+      const res = await fetch(OVERPASS_URL, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/x-www-form-urlencoded",
+          Accept: "application/json",
+          "User-Agent": "ipb-automation/0.1 (61N hackathon)",
+        },
+        body: `data=${encodeURIComponent(query)}`,
+        signal: AbortSignal.timeout(30_000),
+      });
+      if (res.status === 429 || res.status === 502 || res.status === 504) {
+        lastErr = new Error(`Overpass HTTP ${res.status}`);
+        continue;
+      }
+      if (!res.ok) throw new Error(`Overpass HTTP ${res.status}`);
+      return (await res.json()) as OverpassResponse;
+    } catch (err) {
+      lastErr = err instanceof Error ? err : new Error(String(err));
+    }
+  }
+  throw lastErr ?? new Error("Overpass fetch failed");
 }
 
 export function registerOsmRoutes(app: Hono) {
@@ -112,6 +128,13 @@ export function registerOsmRoutes(app: Hono) {
     }
 
     try {
+      const cacheKey = TtlCache.key("osm", layer, bboxParam);
+      const cached = cache.get<OsmFeatureCollection>(cacheKey);
+      if (cached) {
+        sourceTracker.mark("osm-overpass", "available", `cached · ${cached.meta.elementCount} features`);
+        return c.json(cached);
+      }
+
       const raw = await fetchOverpass(QUERIES[layer](bbox));
       const features = overpassToGeoJson(raw);
       sourceTracker.mark(
@@ -129,6 +152,7 @@ export function registerOsmRoutes(app: Hono) {
           elementCount: features.length,
         },
       } as OsmFeatureCollection;
+      cache.set(cacheKey, fc, TTL.OSM);
       return c.json(fc);
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);

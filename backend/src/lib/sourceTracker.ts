@@ -47,13 +47,8 @@ sourceTracker.register({
   category: "infrastructure",
 });
 sourceTracker.register({
-  id: "fmi-open-data",
-  name: "Finnish Meteorological Institute",
-  category: "weather",
-});
-sourceTracker.register({
   id: "open-meteo",
-  name: "Open-Meteo (global fallback)",
+  name: "Open-Meteo (weather)",
   category: "weather",
 });
 sourceTracker.register({
@@ -67,21 +62,7 @@ sourceTracker.register({
   category: "satellite",
   status: "available",
 });
-sourceTracker.register({
-  id: "mml",
-  name: "Maanmittauslaitos (terrain)",
-  category: "terrain",
-});
-sourceTracker.register({
-  id: "vayla-digiroad",
-  name: "Väylä / Digiroad (roads & bridges)",
-  category: "infrastructure",
-});
-sourceTracker.register({
-  id: "stat-fi",
-  name: "Statistics Finland (demographics)",
-  category: "demographics",
-});
+
 sourceTracker.register({
   id: "n2yo",
   name: "N2YO Satellite Tracking",
@@ -93,8 +74,33 @@ sourceTracker.register({
   category: "demographics",
 });
 sourceTracker.register({
+  id: "mcoo-analysis",
+  name: "MCOO Terrain Analysis (elevation + land cover)",
+  category: "terrain",
+});
+sourceTracker.register({
   id: "openfreemap",
   name: "OpenFreeMap (base tiles)",
   category: "basemap",
   status: "available",
+});
+sourceTracker.register({
+  id: "fmi-open-data",
+  name: "FMI Open Data (Finland weather)",
+  category: "weather",
+});
+sourceTracker.register({
+  id: "stat-fi",
+  name: "Statistics Finland (population)",
+  category: "demographics",
+});
+sourceTracker.register({
+  id: "vayla-digiroad",
+  name: "MML Topographic DB + OSM (Finnish roads & bridges)",
+  category: "infrastructure",
+});
+sourceTracker.register({
+  id: "chokepoint-analysis",
+  name: "Chokepoint Detection (betweenness centrality)",
+  category: "infrastructure",
 });

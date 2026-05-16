@@ -198,6 +198,46 @@ body,
   font-size: 12px;
   padding: 3px 0;
 }
+
+/* ── Analyze button ─────────────────────────────────────── */
+.analyze-btn {
+  display: block;
+  width: 100%;
+  margin-top: 8px;
+  padding: 10px 16px;
+  background: var(--accent);
+  color: #fff;
+  font-size: 13px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  border: none;
+  border-radius: 6px;
+  cursor: pointer;
+  transition: background 0.15s, opacity 0.15s;
+}
+.analyze-btn:hover:not(:disabled) {
+  background: #3b8ee6;
+}
+.analyze-btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+/* ── MapboxDraw controls theme override ────────────────── */
+.mapboxgl-ctrl-group,
+.maplibregl-ctrl-group {
+  background: var(--panel) !important;
+  border: 1px solid var(--border) !important;
+  border-radius: 6px !important;
+}
+.mapboxgl-ctrl-group button,
+.maplibregl-ctrl-group button {
+  background-color: transparent !important;
+  border-color: var(--border) !important;
+}
+.mapbox-gl-draw_ctrl-draw-btn {
+  filter: invert(0.85);
+}
 .stat .label {
   color: var(--text-dim);
 }

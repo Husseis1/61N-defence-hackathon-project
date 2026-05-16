@@ -4,27 +4,32 @@ import { LeftSidebar } from "./components/LeftSidebar";
 import { RightSidebar } from "./components/RightSidebar";
 import { api } from "./api";
 import { useStore, REGION_PRESETS } from "./store";
+import type { TargetRegion } from "@ipb/shared";
 
 export function App() {
-  const region = useStore((s) => s.region);
+  const activeBbox = useStore((s) => s.activeBbox);
+  const analysisVersion = useStore((s) => s.analysisVersion);
   const setOsm = useStore((s) => s.setOsm);
   const setWeather = useStore((s) => s.setWeather);
   const setLight = useStore((s) => s.setLight);
   const setVessels = useStore((s) => s.setVessels);
   const setSatellite = useStore((s) => s.setSatellite);
   const setPopulation = useStore((s) => s.setPopulation);
+  const setMcoo = useStore((s) => s.setMcoo);
+  const setDigiroad = useStore((s) => s.setDigiroad);
+  const setChokepoints = useStore((s) => s.setChokepoints);
   const setSources = useStore((s) => s.setSources);
   const setLoading = useStore((s) => s.setLoading);
 
+  // ── Data fetching: triggers on analysisVersion change ──────────
   useEffect(() => {
-    const preset = REGION_PRESETS[region];
+    if (!activeBbox) return;
+    const bbox = activeBbox;
     let cancelled = false;
 
     async function load() {
       setLoading(true);
-      const bbox = preset.bbox;
 
-      // Fetch all sources in parallel; let individual failures degrade gracefully.
       const guard = <T,>(fn: (v: T) => void) => (v: T) => {
         if (!cancelled) fn(v);
       };
@@ -38,10 +43,12 @@ export function App() {
         api.ais(bbox).then(guard((r) => setVessels(r.vessels))).catch(() => {}),
         api.satellite(bbox).then(guard((s) => setSatellite(s))).catch(() => setSatellite(null)),
         api.population(bbox).then(guard((p) => setPopulation(p))).catch(() => setPopulation(null)),
+        api.mcoo(bbox).then(guard((m) => setMcoo(m))).catch(() => setMcoo(null)),
+        api.digiroad(bbox).then(guard((d) => setDigiroad(d))).catch(() => setDigiroad(null)),
+        api.chokepoints(bbox).then(guard((ch) => setChokepoints(ch))).catch(() => setChokepoints(null)),
       ];
       await Promise.allSettled(tasks);
 
-      // Refresh source status last.
       try {
         const s = await api.status();
         if (!cancelled) setSources(s.sources);
@@ -53,17 +60,16 @@ export function App() {
 
     load();
 
-    // Re-poll AIS every 15s while the region is active.
+    // Re-poll AIS every 15s using the active bbox.
     const aisInterval = window.setInterval(async () => {
       try {
-        const r = await api.ais(preset.bbox);
+        const r = await api.ais(bbox);
         if (!cancelled) setVessels(r.vessels);
       } catch {
         /* ignore */
       }
     }, 15_000);
 
-    // Refresh source status periodically so the transparency panel stays live.
     const statusInterval = window.setInterval(async () => {
       try {
         const s = await api.status();
@@ -78,7 +84,7 @@ export function App() {
       window.clearInterval(aisInterval);
       window.clearInterval(statusInterval);
     };
-  }, [region, setOsm, setWeather, setLight, setVessels, setSatellite, setPopulation, setSources, setLoading]);
+  }, [analysisVersion, activeBbox, setOsm, setWeather, setLight, setVessels, setSatellite, setPopulation, setMcoo, setDigiroad, setChokepoints, setSources, setLoading]);
 
   return (
     <div className="app">
@@ -93,17 +99,38 @@ export function App() {
 function Header() {
   const region = useStore((s) => s.region);
   const setRegion = useStore((s) => s.setRegion);
+  const setActiveBbox = useStore((s) => s.setActiveBbox);
+  const setAnalysisMode = useStore((s) => s.setAnalysisMode);
+  const setCustomAoPolygon = useStore((s) => s.setCustomAoPolygon);
+  const triggerAnalysis = useStore((s) => s.triggerAnalysis);
   const loading = useStore((s) => s.loading);
+  const analysisMode = useStore((s) => s.analysisMode);
+
+  function selectPreset(id: TargetRegion) {
+    const preset = REGION_PRESETS[id];
+    setRegion(id);
+    setCustomAoPolygon(null);
+    setActiveBbox(preset.bbox);
+    setAnalysisMode("preset");
+    triggerAnalysis();
+  }
+
   return (
     <header className="header">
       <h1>IPB Automation</h1>
       <span className="subtitle">61N Defence Hackathon · open-source operational picture</span>
       {loading && <span className="subtitle" style={{ color: "var(--accent)" }}>loading…</span>}
+      {analysisMode === "custom" && (
+        <span className="subtitle" style={{ color: "var(--accent-2)" }}>Custom AO</span>
+      )}
       <select
         className="region-select"
-        value={region}
-        onChange={(e) => setRegion(e.target.value as typeof region)}
+        value={analysisMode === "custom" ? "" : region}
+        onChange={(e) => {
+          if (e.target.value) selectPreset(e.target.value as TargetRegion);
+        }}
       >
+        {analysisMode === "custom" && <option value="">— Custom AO —</option>}
         {Object.values(REGION_PRESETS).map((p) => (
           <option key={p.id} value={p.id}>
             {p.name}

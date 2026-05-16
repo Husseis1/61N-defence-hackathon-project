@@ -218,6 +218,105 @@ export interface PopulationAnalysis {
   areaKm2: number;
   avgDensityPerKm2: number;
   worldpopTotal?: number;
+  demographics?: {
+    municipalities: { code: string; name: string; population: number; lat: number; lon: number }[];
+    ageGroups: Record<string, number>;
+    genderSplit: { male: number; female: number };
+  };
+  source: string;
+  retrievedAt: string;
+}
+
+// ---------- Digiroad (Finnish road network) ----------
+
+export interface DigiroadSegment {
+  id: string;
+  roadClass: number;
+  roadClassDesc: string;
+  speedLimit?: number;
+  surfaceType?: string;
+  geometry: [number, number][]; // [lon, lat][]
+}
+
+export interface DigiroadBridge {
+  id: string;
+  name?: string;
+  lat: number;
+  lon: number;
+  loadCapacity?: number; // tonnes
+  length?: number; // metres
+  width?: number; // metres
+  condition?: string;
+}
+
+export interface DigiroadAnalysis {
+  segments: DigiroadSegment[];
+  bridges: DigiroadBridge[];
+  totalRoadKm: number;
+  roadClassBreakdown: Record<string, number>;
+  source: string;
+  retrievedAt: string;
+}
+
+// ---------- MCOO / Mobility ----------
+
+export type MobilityClass = "go" | "slow-go" | "no-go";
+
+export interface McooCell {
+  center: [number, number]; // [lon, lat]
+  bounds: [number, number, number, number]; // [minLon, minLat, maxLon, maxLat]
+  classification: MobilityClass;
+  slope: number;
+  elevation: number;
+  landCover: string;
+  factors: string[];
+}
+
+export interface McooAnalysis {
+  grid: McooCell[];
+  resolution: number;
+  totalCells: number;
+  goCount: number;
+  slowGoCount: number;
+  noGoCount: number;
+  avgElevation: number;
+  maxSlope: number;
+  source: string;
+  retrievedAt: string;
+}
+
+// ---------- Chokepoint Detection ----------
+
+export interface ChokepointNode {
+  id: string;
+  lat: number;
+  lon: number;
+  centralityScore: number;
+  /** Normalized 0–1 (1 = most critical) */
+  normalizedScore: number;
+  connectedRoads: number;
+  roadNames: string[];
+}
+
+export interface ChokepointEdge {
+  id: string;
+  from: [number, number]; // [lon, lat]
+  to: [number, number];
+  path: [number, number][]; // full geometry
+  centralityScore: number;
+  normalizedScore: number;
+  roadName?: string;
+  roadClass?: string;
+}
+
+export interface ChokepointAnalysis {
+  nodes: ChokepointNode[];
+  edges: ChokepointEdge[];
+  graphStats: {
+    totalNodes: number;
+    totalEdges: number;
+    components: number;
+  };
   source: string;
   retrievedAt: string;
 }

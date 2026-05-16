@@ -1,8 +1,12 @@
 import { create } from "zustand";
 import type {
   AisVessel,
+  BBox,
+  ChokepointAnalysis,
   DataSourceStatus,
+  DigiroadAnalysis,
   LightTableEntry,
+  McooAnalysis,
   OsmFeatureCollection,
   PopulationAnalysis,
   SatelliteAnalysis,
@@ -10,6 +14,7 @@ import type {
   WeatherAnalysis,
 } from "@ipb/shared";
 import { REGION_PRESETS } from "@ipb/shared";
+import type { Feature, Polygon } from "geojson";
 
 export type LayerId =
   | "roads"
@@ -19,6 +24,9 @@ export type LayerId =
   | "ais"
   | "satellites"
   | "population"
+  | "mcoo"
+  | "digiroad"
+  | "chokepoints"
   | "terrain3d";
 
 export interface VisibleLayers {
@@ -29,12 +37,32 @@ export interface VisibleLayers {
   ais: boolean;
   satellites: boolean;
   population: boolean;
+  mcoo: boolean;
+  digiroad: boolean;
+  chokepoints: boolean;
   terrain3d: boolean;
 }
+
+export type AnalysisMode = "preset" | "custom";
 
 interface AppState {
   region: TargetRegion;
   setRegion: (r: TargetRegion) => void;
+
+  /** Custom AO polygon drawn by the user. */
+  customAoPolygon: Feature<Polygon> | null;
+  setCustomAoPolygon: (p: Feature<Polygon> | null) => void;
+
+  /** Single source of truth for all API bbox queries. */
+  activeBbox: BBox | null;
+  setActiveBbox: (b: BBox | null) => void;
+
+  analysisMode: AnalysisMode;
+  setAnalysisMode: (m: AnalysisMode) => void;
+
+  /** Monotonic counter — incremented to trigger a new analysis run. */
+  analysisVersion: number;
+  triggerAnalysis: () => void;
 
   layers: VisibleLayers;
   toggleLayer: (l: LayerId) => void;
@@ -56,6 +84,12 @@ interface AppState {
 
   population: PopulationAnalysis | null;
   setPopulation: (p: PopulationAnalysis | null) => void;
+  mcoo: McooAnalysis | null;
+  setMcoo: (m: McooAnalysis | null) => void;
+  digiroad: DigiroadAnalysis | null;
+  setDigiroad: (d: DigiroadAnalysis | null) => void;
+  chokepoints: ChokepointAnalysis | null;
+  setChokepoints: (ch: ChokepointAnalysis | null) => void;
 
   sources: DataSourceStatus[];
   setSources: (s: DataSourceStatus[]) => void;
@@ -68,6 +102,18 @@ export const useStore = create<AppState>((set) => ({
   region: "archipelago-sea",
   setRegion: (r) => set({ region: r }),
 
+  customAoPolygon: null,
+  setCustomAoPolygon: (p) => set({ customAoPolygon: p }),
+
+  activeBbox: REGION_PRESETS["archipelago-sea"].bbox,
+  setActiveBbox: (b) => set({ activeBbox: b }),
+
+  analysisMode: "preset",
+  setAnalysisMode: (m) => set({ analysisMode: m }),
+
+  analysisVersion: 0,
+  triggerAnalysis: () => set((s) => ({ analysisVersion: s.analysisVersion + 1 })),
+
   layers: {
     roads: true,
     bridges: true,
@@ -76,6 +122,9 @@ export const useStore = create<AppState>((set) => ({
     ais: true,
     satellites: true,
     population: true,
+    mcoo: true,
+    digiroad: true,
+    chokepoints: true,
     terrain3d: false,
   },
   toggleLayer: (l) =>
@@ -98,6 +147,12 @@ export const useStore = create<AppState>((set) => ({
 
   population: null,
   setPopulation: (p) => set({ population: p }),
+  mcoo: null,
+  setMcoo: (m) => set({ mcoo: m }),
+  digiroad: null,
+  setDigiroad: (d) => set({ digiroad: d }),
+  chokepoints: null,
+  setChokepoints: (ch) => set({ chokepoints: ch }),
 
   sources: [],
   setSources: (s) => set({ sources: s }),

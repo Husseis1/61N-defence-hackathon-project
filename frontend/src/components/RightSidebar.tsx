@@ -1,5 +1,5 @@
 import { useStore } from "../store";
-import type { DataSourceStatus, PopulationAnalysis, SatellitePass, WeatherImpactFlag } from "@ipb/shared";
+import type { ChokepointAnalysis, DataSourceStatus, DigiroadAnalysis, McooAnalysis, PopulationAnalysis, SatellitePass, WeatherImpactFlag } from "@ipb/shared";
 
 export function RightSidebar() {
   const sources = useStore((s) => s.sources);
@@ -9,6 +9,9 @@ export function RightSidebar() {
     <aside className="sidebar right">
       <WeatherPanel />
       <ImpactPanel impacts={weather?.impacts ?? []} />
+      <McooPanel />
+      <DigiroadPanel />
+      <ChokepointPanel />
       <PopulationPanel />
       <SatellitePanel />
       <SourcePanel sources={sources} />
@@ -97,6 +100,55 @@ function ImpactPanel({ impacts }: { impacts: WeatherImpactFlag[] }) {
           <span className={`severity-pill ${i.severity}`}>{i.severity}</span>
         </div>
       ))}
+    </div>
+  );
+}
+
+function McooPanel() {
+  const mcoo = useStore((s) => s.mcoo);
+  if (!mcoo) {
+    return (
+      <div className="panel">
+        <h2>MCOO Mobility</h2>
+        <div style={{ fontSize: 12, color: "var(--text-dim)" }}>Loading terrain analysis…</div>
+      </div>
+    );
+  }
+  const { goCount, slowGoCount, noGoCount, totalCells, avgElevation, maxSlope } = mcoo;
+  const goPct = ((goCount / totalCells) * 100).toFixed(0);
+  const slowPct = ((slowGoCount / totalCells) * 100).toFixed(0);
+  const noPct = ((noGoCount / totalCells) * 100).toFixed(0);
+  return (
+    <div className="panel">
+      <h2>MCOO Mobility Classification</h2>
+      <div style={{ display: "flex", height: 14, borderRadius: 3, overflow: "hidden", marginBottom: 8 }}>
+        <div style={{ width: `${goPct}%`, background: "#4caf50" }} title={`GO: ${goPct}%`} />
+        <div style={{ width: `${slowPct}%`, background: "#ffc107" }} title={`SLOW-GO: ${slowPct}%`} />
+        <div style={{ width: `${noPct}%`, background: "#f44336" }} title={`NO-GO: ${noPct}%`} />
+      </div>
+      <div style={{ display: "flex", gap: 12, fontSize: 11, marginBottom: 8 }}>
+        <span style={{ color: "#4caf50" }}>● GO {goPct}%</span>
+        <span style={{ color: "#ffc107" }}>● SLOW {slowPct}%</span>
+        <span style={{ color: "#f44336" }}>● NO-GO {noPct}%</span>
+      </div>
+      <div className="stat">
+        <span className="label">Avg elevation</span>
+        <span className="value">{avgElevation} m</span>
+      </div>
+      <div className="stat">
+        <span className="label">Max slope</span>
+        <span className="value">{maxSlope}°</span>
+      </div>
+      <div className="stat">
+        <span className="label">Grid cells</span>
+        <span className="value">{totalCells.toLocaleString()}</span>
+      </div>
+      <div style={{ fontSize: 10, color: "var(--accent)", marginTop: 8 }}>
+        ⚠ Slope + land cover → vehicle trafficability (FM 5-33 / ATP 2-01.3)
+      </div>
+      <div style={{ fontSize: 10, color: "var(--text-dim)", marginTop: 4 }}>
+        Source: {mcoo.source} · {new Date(mcoo.retrievedAt).toLocaleTimeString()}
+      </div>
     </div>
   );
 }
@@ -247,6 +299,30 @@ function PopulationPanel() {
           <span className="value">{Math.round(population.worldpopTotal).toLocaleString()}</span>
         </div>
       )}
+      {population.demographics && population.demographics.municipalities.length > 0 && (
+        <>
+          <div style={{ fontSize: 10, color: "var(--text-dim)", margin: "8px 0 4px" }}>
+            StatFi municipalities
+          </div>
+          {population.demographics.municipalities
+            .sort((a, b) => b.population - a.population)
+            .slice(0, 6)
+            .map((m, i) => (
+              <div
+                key={i}
+                style={{
+                  fontSize: 11,
+                  padding: "2px 0",
+                  display: "flex",
+                  justifyContent: "space-between",
+                }}
+              >
+                <span>{m.name}</span>
+                <span style={{ color: "#4ea1ff" }}>{m.population.toLocaleString()}</span>
+              </div>
+            ))}
+        </>
+      )}
       <div style={{ fontSize: 10, color: "var(--text-dim)", margin: "8px 0 4px" }}>
         Largest settlements
       </div>
@@ -269,6 +345,132 @@ function PopulationPanel() {
       </div>
       <div style={{ fontSize: 10, color: "var(--text-dim)", marginTop: 4 }}>
         Source: {population.source} · {new Date(population.retrievedAt).toLocaleTimeString()}
+      </div>
+    </div>
+  );
+}
+
+function DigiroadPanel() {
+  const digiroad = useStore((s) => s.digiroad);
+  if (!digiroad || digiroad.segments.length === 0) {
+    return null; // Don't show panel outside Finland or with no data
+  }
+  const breakdown = Object.entries(digiroad.roadClassBreakdown)
+    .sort((a, b) => b[1] - a[1])
+    .slice(0, 6);
+  const restrictedBridges = digiroad.bridges.filter(
+    (b) => b.loadCapacity != null && b.loadCapacity < 60,
+  );
+  return (
+    <div className="panel">
+      <h2>Digiroad — Finnish Road Network</h2>
+      <div className="stat">
+        <span className="label">Total road network</span>
+        <span className="value">{digiroad.totalRoadKm} km</span>
+      </div>
+      <div className="stat">
+        <span className="label">Road segments</span>
+        <span className="value">{digiroad.segments.length.toLocaleString()}</span>
+      </div>
+      <div className="stat">
+        <span className="label">Bridges</span>
+        <span className="value">{digiroad.bridges.length}</span>
+      </div>
+      {restrictedBridges.length > 0 && (
+        <div className="stat">
+          <span className="label" style={{ color: "var(--accent)" }}>
+            ⚠ Restricted bridges (&lt;60t)
+          </span>
+          <span className="value" style={{ color: "#ff6b6b" }}>
+            {restrictedBridges.length}
+          </span>
+        </div>
+      )}
+      {breakdown.length > 0 && (
+        <>
+          <div style={{ fontSize: 10, color: "var(--text-dim)", margin: "8px 0 4px" }}>
+            Road class breakdown
+          </div>
+          {breakdown.map(([cls, count]) => (
+            <div
+              key={cls}
+              style={{
+                fontSize: 11,
+                padding: "2px 0",
+                display: "flex",
+                justifyContent: "space-between",
+              }}
+            >
+              <span>{cls}</span>
+              <span style={{ color: "var(--accent)" }}>{count}</span>
+            </div>
+          ))}
+        </>
+      )}
+      <div style={{ fontSize: 10, color: "var(--accent)", marginTop: 8 }}>
+        ⚠ Bridge load limits affect heavy vehicle routing (MLC classification)
+      </div>
+      <div style={{ fontSize: 10, color: "var(--text-dim)", marginTop: 4 }}>
+        Source: {digiroad.source} · {new Date(digiroad.retrievedAt).toLocaleTimeString()}
+      </div>
+    </div>
+  );
+}
+
+function ChokepointPanel() {
+  const chokepoints = useStore((s) => s.chokepoints);
+  if (!chokepoints || chokepoints.nodes.length === 0) {
+    return null;
+  }
+  const { nodes, graphStats } = chokepoints;
+  return (
+    <div className="panel">
+      <h2>Chokepoint Detection</h2>
+      <div className="stat">
+        <span className="label">Critical chokepoints</span>
+        <span className="value">{nodes.length}</span>
+      </div>
+      <div className="stat">
+        <span className="label">Graph nodes / edges</span>
+        <span className="value">{graphStats.totalNodes.toLocaleString()} / {graphStats.totalEdges.toLocaleString()}</span>
+      </div>
+      <div className="stat">
+        <span className="label">Components</span>
+        <span className="value">{graphStats.components}</span>
+      </div>
+      <div style={{ fontSize: 10, color: "var(--text-dim)", margin: "8px 0 4px" }}>
+        Top chokepoints by betweenness centrality
+      </div>
+      {nodes.slice(0, 10).map((n, i) => (
+        <div
+          key={n.id}
+          style={{
+            fontSize: 11,
+            padding: "3px 0",
+            borderBottom: "1px dashed var(--border)",
+            display: "flex",
+            justifyContent: "space-between",
+            alignItems: "center",
+          }}
+        >
+          <span>
+            <span style={{ color: "var(--text-dim)", marginRight: 4 }}>#{i + 1}</span>
+            {n.roadNames.length > 0 ? n.roadNames.slice(0, 2).join(" / ") : `${n.lat.toFixed(4)}, ${n.lon.toFixed(4)}`}
+          </span>
+          <span style={{
+            color: n.normalizedScore > 0.7 ? "#ff6b6b" : n.normalizedScore > 0.4 ? "#ffc107" : "#4ea1ff",
+            fontWeight: 600,
+            fontSize: 10,
+          }}>
+            {(n.normalizedScore * 100).toFixed(0)}%
+          </span>
+        </div>
+      ))}
+      <div style={{ fontSize: 10, color: "var(--accent)", marginTop: 8 }}>
+        ⚠ Chokepoints are intersections where road network disruption has greatest impact
+      </div>
+      <div style={{ fontSize: 10, color: "var(--text-dim)", marginTop: 4 }}>
+        Source: {chokepoints.source} · {new Date(chokepoints.retrievedAt).toLocaleTimeString()}
       </div>
     </div>
   );
