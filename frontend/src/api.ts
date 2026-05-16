@@ -10,21 +10,15 @@ import type {
   SatelliteAnalysis,
   WeatherAnalysis,
   BBox,
+  MissionBrief,
+  MissionChatResponse,
+  MissionContextSummary,
+  MissionDraftUpdate,
+  MissionPlanningStatus,
+  MissionPlan,
 } from "@ipb/shared";
 
 const BASE = ""; // proxied via Vite dev server / same-origin in prod
-const CHAT_BASE = import.meta.env.VITE_CHAT_API_BASE_URL ?? "http://localhost:8000";
-
-export type MissionBrief = {
-  objective?: string | null;
-  forces?: string | null;
-  roe?: string | null;
-  timeline?: string | null;
-};
-
-export type MissionPlan = {
-  summary: string;
-};
 
 async function getJson<T>(path: string): Promise<T> {
   const res = await fetch(`${BASE}${path}`);
@@ -55,18 +49,50 @@ export const api = {
     getJson<DigiroadAnalysis>(`/api/digiroad?${bboxQ(bbox)}`),
   chokepoints: (bbox: BBox) =>
     getJson<ChokepointAnalysis>(`/api/chokepoints?${bboxQ(bbox)}`),
-  chat: async (message: string, aoiId: string, brief: MissionBrief) => {
-    const res = await fetch(`${CHAT_BASE}/api/chat`, {
+  chat: async (message: string, brief: MissionBrief, context: MissionContextSummary) => {
+    const res = await fetch("/api/chat", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ message, aoi_id: aoiId, brief }),
+      body: JSON.stringify({ message, brief, context }),
     });
     if (!res.ok) throw new Error(`/api/chat -> HTTP ${res.status}`);
-    return (await res.json()) as {
-      reply: string;
-      brief: MissionBrief;
-      ready_for_plan: boolean;
-      plan?: MissionPlan;
-    };
+    return (await res.json()) as MissionChatResponse;
+  },
+  chatStream: async (
+    message: string,
+    brief: MissionBrief,
+    context: MissionContextSummary,
+    onStatus: (status: MissionPlanningStatus) => void,
+    onDraft: (draft: MissionDraftUpdate) => void,
+  ) => {
+    const res = await fetch("/api/chat/stream", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ message, brief, context }),
+    });
+    if (!res.ok) throw new Error(`/api/chat/stream -> HTTP ${res.status}`);
+    const reader = res.body?.getReader();
+    if (!reader) throw new Error("Streaming response body unavailable");
+    const decoder = new TextDecoder();
+    let buffer = "";
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+      const chunks = buffer.split("\n\n");
+      buffer = chunks.pop() ?? "";
+      for (const chunk of chunks) {
+        const event = chunk.match(/^event: (.+)$/m)?.[1];
+        const data = chunk.match(/^data: (.+)$/m)?.[1];
+        if (!event || !data) continue;
+        const parsed = JSON.parse(data);
+        if (event === "status") onStatus(parsed as MissionPlanningStatus);
+        if (event === "draft") onDraft(parsed as MissionDraftUpdate);
+        if (event === "result") return parsed as MissionChatResponse;
+      }
+    }
+    throw new Error("Chat stream ended without a result");
   },
 };
+
+export type { MissionBrief, MissionContextSummary, MissionDraftUpdate, MissionPlan, MissionPlanningStatus };

@@ -236,6 +236,64 @@ export interface PopulationAnalysis {
   retrievedAt: string;
 }
 
+// ---------- Mission planning chat ----------
+
+export interface MissionBrief {
+  objective?: string;
+  endState?: string;
+  forces?: string;
+  constraints?: string;
+  timeline?: string;
+  riskTolerance?: string;
+  support?: string;
+}
+
+export interface MissionContextSummary {
+  regionName: string;
+  regionDescription: string;
+  bbox: BBox;
+  roadsLoaded: number;
+  bridgesLoaded: number;
+  facilitiesLoaded: number;
+  vesselCount: number;
+  satellitePasses: number;
+  populationEstimate?: number;
+  mcooCells?: number;
+  chokepointCount?: number;
+  weatherHighlights: string[];
+  lightHighlights: string[];
+}
+
+export interface MissionPlan {
+  summary: string;
+  recommendedApproach: string[];
+  keyRisks: string[];
+  dataUsed: string[];
+}
+
+export interface MissionChatRequest {
+  message: string;
+  brief: MissionBrief;
+  context: MissionContextSummary;
+}
+
+export interface MissionChatResponse {
+  reply: string;
+  brief: MissionBrief;
+  readyForPlan: boolean;
+  plan?: MissionPlan;
+}
+
+export interface MissionPlanningStatus {
+  stage: "brief" | "context" | "model" | "synthesis";
+  label: string;
+  progress: number;
+}
+
+export interface MissionDraftUpdate {
+  content: string;
+}
+
 // ---------- Digiroad (Finnish road network) ----------
 
 export interface DigiroadSegment {
