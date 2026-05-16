@@ -19,6 +19,7 @@ import { registerPopulationRoutes } from "./routes/population.js";
 import { registerMcooRoutes } from "./routes/mcoo.js";
 import { registerDigiroadRoutes } from "./routes/digiroad.js";
 import { registerChokepointRoutes } from "./routes/chokepoints.js";
+import { registerCellTowerRoutes } from "./routes/celltowers.js";
 import { registerStatusRoutes } from "./routes/status.js";
 
 const app = new Hono();
@@ -31,7 +32,7 @@ app.get("/", (c) =>
     name: "IPB Automation Backend",
     version: "0.1.0",
     status: "ok",
-    endpoints: ["/api/health", "/api/status", "/api/osm", "/api/weather", "/api/light", "/api/ais", "/api/satellite", "/api/population", "/api/mcoo", "/api/digiroad", "/api/chokepoints"],
+    endpoints: ["/api/health", "/api/status", "/api/osm", "/api/weather", "/api/light", "/api/ais", "/api/satellite", "/api/population", "/api/mcoo", "/api/digiroad", "/api/chokepoints", "/api/celltowers"],
   }),
 );
 
@@ -47,6 +48,7 @@ registerPopulationRoutes(app);
 registerMcooRoutes(app);
 registerDigiroadRoutes(app);
 registerChokepointRoutes(app);
+registerCellTowerRoutes(app);
 
 const port = Number(process.env.PORT ?? 3001);
 serve({ fetch: app.fetch, port }, (info) => {

@@ -329,3 +329,31 @@ export interface ChokepointAnalysis {
   source: string;
   retrievedAt: string;
 }
+
+// ---------- Cell Towers ----------
+
+export type RadioType = "GSM" | "UMTS" | "LTE" | "NR" | "NBIOT" | "CDMA";
+
+export interface CellTower {
+  lat: number;
+  lon: number;
+  radio: RadioType;
+  /** Estimated coverage radius in metres */
+  range: number;
+  mcc: number;
+  mnc: number;
+  lac: number;
+  cellId: number;
+  averageSignalStrength?: number;
+  samples: number;
+  operator?: string;
+}
+
+export interface CellTowerAnalysis {
+  towers: CellTower[];
+  totalCount: number;
+  radioBreakdown: Record<string, number>;
+  avgRangeM: number;
+  source: string;
+  retrievedAt: string;
+}

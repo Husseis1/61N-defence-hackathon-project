@@ -104,3 +104,8 @@ sourceTracker.register({
   name: "Chokepoint Detection (betweenness centrality)",
   category: "infrastructure",
 });
+sourceTracker.register({
+  id: "opencellid",
+  name: "OpenCellID (cell tower locations)",
+  category: "telecom",
+});

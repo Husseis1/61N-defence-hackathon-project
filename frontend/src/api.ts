@@ -1,5 +1,6 @@
 import type {
   AisVessel,
+  CellTowerAnalysis,
   ChokepointAnalysis,
   DataSourceStatus,
   DigiroadAnalysis,
@@ -55,6 +56,8 @@ export const api = {
     getJson<DigiroadAnalysis>(`/api/digiroad?${bboxQ(bbox)}`),
   chokepoints: (bbox: BBox) =>
     getJson<ChokepointAnalysis>(`/api/chokepoints?${bboxQ(bbox)}`),
+  celltowers: (bbox: BBox) =>
+    getJson<CellTowerAnalysis>(`/api/celltowers?${bboxQ(bbox)}`),
   chat: async (message: string, aoiId: string, brief: MissionBrief) => {
     const res = await fetch(`${CHAT_BASE}/api/chat`, {
       method: "POST",
