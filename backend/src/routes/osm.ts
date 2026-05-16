@@ -27,6 +27,14 @@ const QUERIES = {
     );
     out geom;
   `,
+  /** Highway segments tagged `tunnel=yes` (same road classes as `roads` for comparable load). */
+  tunnels: (bbox: BBox) => `
+    [out:json][timeout:25];
+    (
+      way["tunnel"="yes"]["highway"~"^(motorway|trunk|primary|secondary|tertiary|unclassified|residential)$"](${bbox[1]},${bbox[0]},${bbox[3]},${bbox[2]});
+    );
+    out geom;
+  `,
   infrastructure: (bbox: BBox) => `
     [out:json][timeout:25];
     (

@@ -82,6 +82,22 @@ body,
   cursor: pointer;
 }
 
+.map-mode-toggle {
+  min-height: 30px;
+  padding: 6px 10px;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  background: var(--panel-2);
+  color: var(--text);
+  font-size: 12px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.map-mode-toggle:hover {
+  border-color: var(--accent-2);
+}
+
 .chat-launcher:hover {
   border-color: var(--accent);
 }
@@ -106,6 +122,15 @@ body,
 .map-container {
   grid-area: map;
   position: relative;
+}
+
+.map-view-wrap {
+  min-height: 0;
+}
+
+.map-view-gl {
+  position: absolute;
+  inset: 0;
 }
 
 .panel {
@@ -603,15 +628,13 @@ body,
   cursor: not-allowed;
 }
 
-.mapboxgl-ctrl-group,
-.maplibregl-ctrl-group {
+.mapboxgl-ctrl-group {
   background: var(--panel) !important;
   border: 1px solid var(--border) !important;
   border-radius: 6px !important;
 }
 
-.mapboxgl-ctrl-group button,
-.maplibregl-ctrl-group button {
+.mapboxgl-ctrl-group button {
   background-color: transparent !important;
   border-color: var(--border) !important;
 }
@@ -628,7 +651,7 @@ body,
   font-weight: 600;
 }
 
-.maplibregl-ctrl-attrib {
+.mapboxgl-ctrl-attrib {
   font-size: 10px;
 }
 

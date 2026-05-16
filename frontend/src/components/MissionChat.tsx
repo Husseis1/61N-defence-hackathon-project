@@ -53,6 +53,7 @@ export function MissionChat({ onClose }: { onClose: () => void }) {
       bbox: activeBbox ?? preset.bbox,
       roadsLoaded: osm.roads?.meta.elementCount ?? 0,
       bridgesLoaded: osm.bridges?.meta.elementCount ?? 0,
+      tunnelsLoaded: osm.tunnels?.meta.elementCount ?? 0,
       facilitiesLoaded: osm.infrastructure?.meta.elementCount ?? 0,
       vesselCount: vessels.length,
       satellitePasses: satellite?.passes.length ?? 0,

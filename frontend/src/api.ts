@@ -31,7 +31,7 @@ const bboxQ = (b: BBox) => `bbox=${b.join(",")}`;
 
 export const api = {
   status: () => getJson<{ sources: DataSourceStatus[] }>("/api/status"),
-  osm: (layer: "roads" | "bridges" | "infrastructure" | "landuse", bbox: BBox) =>
+  osm: (layer: "roads" | "bridges" | "tunnels" | "infrastructure" | "landuse", bbox: BBox) =>
     getJson<OsmFeatureCollection>(`/api/osm/${layer}?${bboxQ(bbox)}`),
   weather: (bbox: BBox) => getJson<WeatherAnalysis>(`/api/weather?${bboxQ(bbox)}`),
   light: (bbox: BBox, days = 5) =>

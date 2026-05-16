@@ -26,6 +26,7 @@ import type { Feature, Polygon } from "geojson";
 export type LayerId =
   | "roads"
   | "bridges"
+  | "tunnels"
   | "infrastructure"
   | "landuse"
   | "ais"
@@ -35,11 +36,13 @@ export type LayerId =
   | "digiroad"
   | "chokepoints"
   | "celltowers"
-  | "terrain3d";
+  | "terrain3d"
+  | "buildings";
 
 export interface VisibleLayers {
   roads: boolean;
   bridges: boolean;
+  tunnels: boolean;
   infrastructure: boolean;
   landuse: boolean;
   ais: boolean;
@@ -50,6 +53,8 @@ export interface VisibleLayers {
   chokepoints: boolean;
   celltowers: boolean;
   terrain3d: boolean;
+  /** OpenFreeMap Liberty `building` / `building-3d` (zoom in ~13+). */
+  buildings: boolean;
 }
 
 export interface VisibleSatelliteLayers {
@@ -76,10 +81,14 @@ export interface VisibleMapSources {
   osmRoads: boolean;
   analysisRoads: boolean;
   osmBridges: boolean;
+  osmTunnels: boolean;
   analysisBridges: boolean;
 }
 
 export type AnalysisMode = "preset" | "custom";
+
+/** Flat 2D vs MapLibre 3D terrain + oblique camera (same OpenFreeMap style). */
+export type MapViewMode = "classic" | "terrain";
 
 interface AppState {
   region: TargetRegion;
@@ -95,6 +104,9 @@ interface AppState {
 
   analysisMode: AnalysisMode;
   setAnalysisMode: (m: AnalysisMode) => void;
+
+  mapViewMode: MapViewMode;
+  setMapViewMode: (m: MapViewMode) => void;
 
   /** Monotonic counter — incremented to trigger a new analysis run. */
   analysisVersion: number;
@@ -162,13 +174,17 @@ export const useStore = create<AppState>((set) => ({
   analysisMode: "preset",
   setAnalysisMode: (m) => set({ analysisMode: m }),
 
+  mapViewMode: "terrain",
+  setMapViewMode: (m) => set({ mapViewMode: m }),
+
   analysisVersion: 0,
   triggerAnalysis: () => set((s) => ({ analysisVersion: s.analysisVersion + 1 })),
 
   layers: {
-    roads: false,
-    bridges: false,
-    infrastructure: false,
+    roads: true,
+    bridges: true,
+    tunnels: true,
+    infrastructure: true,
     landuse: false,
     ais: false,
     satellites: false,
@@ -178,6 +194,7 @@ export const useStore = create<AppState>((set) => ({
     chokepoints: false,
     celltowers: false,
     terrain3d: false,
+    buildings: true,
   },
   toggleLayer: (l) =>
     set((s) => ({ layers: { ...s.layers, [l]: !s.layers[l] } })),
@@ -194,20 +211,21 @@ export const useStore = create<AppState>((set) => ({
   toggleMaritimeLayer: (l) =>
     set((s) => ({ maritimeLayers: { ...s.maritimeLayers, [l]: !s.maritimeLayers[l] } })),
   facilityLayers: {
-    hospitals: false,
-    fuel: false,
-    police: false,
-    fire: false,
-    airports: false,
-    comms: false,
-    power: false,
+    hospitals: true,
+    fuel: true,
+    police: true,
+    fire: true,
+    airports: true,
+    comms: true,
+    power: true,
   },
   toggleFacilityLayer: (l) =>
     set((s) => ({ facilityLayers: { ...s.facilityLayers, [l]: !s.facilityLayers[l] } })),
   mapSources: {
-    osmRoads: false,
+    osmRoads: true,
     analysisRoads: false,
-    osmBridges: false,
+    osmBridges: true,
+    osmTunnels: true,
     analysisBridges: false,
   },
   toggleMapSource: (source) =>

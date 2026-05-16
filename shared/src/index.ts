@@ -254,6 +254,7 @@ export interface MissionContextSummary {
   bbox: BBox;
   roadsLoaded: number;
   bridgesLoaded: number;
+  tunnelsLoaded: number;
   facilitiesLoaded: number;
   vesselCount: number;
   satellitePasses: number;

@@ -12,7 +12,7 @@ North Karelia, Lapland) and generalizable to any AO worldwide.
 - **Frontend** — React + Vite + TypeScript, MapLibre GL JS v4, deck.gl v9, Zustand
 - **Backend** — Node.js 22, Hono, TypeScript
 - **Shared** — TS workspace package with types & region presets
-- **Base tiles** — OpenFreeMap (no token, no rate limits)
+- **Base map** — OpenFreeMap (no token). **Classic map** = flat 2D; **3D terrain** = same style with MapLibre `raster-dem` terrain, optional fog, and an oblique camera (header toggle). Stronger DEM exaggeration is a sidebar checkbox when 3D mode is on.
 - **Data sources (MVP)** — OSM Overpass, Open-Meteo, SunCalc, AISStream
 - **Deploy target** — Vercel + Supabase (PostGIS + Edge Functions). No Railway.
 
@@ -37,11 +37,11 @@ pnpm install
 pnpm dev          # runs frontend (5173) + backend (3001) in parallel
 ```
 
-Open http://localhost:5173. The frontend dev server proxies `/api/*` to the backend on port 3001.
+Open http://localhost:5173. The frontend dev server proxies `/api/*` to the backend on port 3001. Use the header **Classic map** / **3D terrain** control to switch between flat MapLibre and MapLibre with 3D terrain components (DEM + fog + pitch).
 
 ## Environment
 
-Place secrets in `.env` at repo root. The backend loads them via `dotenv`.
+Place secrets in `.env` at **repo root**. The backend loads them via `dotenv`. The Vite dev server is configured (`frontend/vite.config.ts` `envDir: ".."`) so the **same** `.env` is used for any frontend variables prefixed with `VITE_` (none required for the map).
 
 ```
 API_KEY_MARITIME=...   # AISStream API key (server-side only)
@@ -49,13 +49,16 @@ API_KEY_MML=...        # optional: MML road data; app falls back to OSM roads wi
 API_KEY_N2YO=...       # optional: live satellite tracking
 ```
 
-`.env` is gitignored. Secrets never reach the browser. The app works without
+`.env` is gitignored. Secrets never reach the browser for backend-only keys.
+
+The app works without
 optional keys by using open-data fallbacks where available; AISStream and N2YO
 remain disabled until their keys are configured.
 
 ## What's wired up
 
-- MapLibre + deck.gl base map with OpenFreeMap tiles
+- MapLibre + OpenFreeMap basemap; optional **3D terrain** mode (global DEM tiles + `setTerrain`, atmosphere fog when supported, oblique view)
+- deck.gl overlays on the map
 - Region presets (Archipelago Sea / North Karelia / Lapland), one-click switch
 - OSM Overpass: roads, bridges, key facilities, land use
 - Open-Meteo 5-day forecast with operational threshold flagging (drone wind, visibility, frozen-ground mobility, etc.)

@@ -1,5 +1,5 @@
-import { useEffect, useMemo, useRef, useState, useCallback } from "react";
-import maplibregl, { Map as MlMap } from "maplibre-gl";
+import { useEffect, useMemo, useRef, useState } from "react";
+import maplibregl, { type Map as MlMap } from "maplibre-gl";
 import { MapboxOverlay } from "@deck.gl/mapbox";
 import { GeoJsonLayer, IconLayer, ScatterplotLayer, PathLayer, PolygonLayer, TextLayer } from "@deck.gl/layers";
 import { HeatmapLayer } from "@deck.gl/aggregation-layers";
@@ -12,7 +12,34 @@ import type { AisTrackPoint, AisVessel, BBox, CellTower, ChokepointEdge, Chokepo
 import { useStore, REGION_PRESETS, towerKey } from "../store";
 import { api } from "../api";
 
-const STYLE_URL = "https://tiles.openfreemap.org/styles/liberty";
+/** OpenFreeMap vector style (no token). */
+const OPENFREEMAP_STYLE_URL = "https://tiles.openfreemap.org/styles/liberty";
+/** Global RGB DEM tiles for `setTerrain` (Mapbox-style terrain-RGB encoding). */
+const TERRAIN_SOURCE_ID = "ipb-terrain-dem";
+const TERRAIN_TILES = ["https://demotiles.maplibre.org/terrain-tiles/{z}/{x}/{y}.png"] as const;
+/** Liberty style layer ids for OpenMapTiles `building` polygons / extrusions. */
+const BASEMAP_BUILDING_LAYER_IDS = ["building", "building-3d"] as const;
+
+function applyBasemapBuildings(map: MlMap, enabled: boolean) {
+  for (const layerId of BASEMAP_BUILDING_LAYER_IDS) {
+    if (!map.getLayer(layerId)) continue;
+    try {
+      if (enabled) {
+        map.setLayoutProperty(layerId, "visibility", "visible");
+        // Default Liberty uses z13–14; presets are often ~z7–8, so widen slightly so extrusions appear as soon as tiles include buildings.
+        if (layerId === "building") {
+          map.setLayerZoomRange(layerId, 12, 14);
+        } else {
+          map.setLayerZoomRange(layerId, 13, 24);
+        }
+      } else {
+        map.setLayoutProperty(layerId, "visibility", "none");
+      }
+    } catch {
+      /* style without these layers */
+    }
+  }
+}
 
 export function MapView() {
   const containerRef = useRef<HTMLDivElement | null>(null);
@@ -42,6 +69,7 @@ export function MapView() {
   const setCustomAoPolygon = useStore((s) => s.setCustomAoPolygon);
   const setActiveBbox = useStore((s) => s.setActiveBbox);
   const setAnalysisMode = useStore((s) => s.setAnalysisMode);
+  const mapViewMode = useStore((s) => s.mapViewMode);
 
   const [mcooZoomOk, setMcooZoomOk] = useState(true);
   const [clusterZoom, setClusterZoom] = useState(8);
@@ -54,16 +82,24 @@ export function MapView() {
   /** Set to true by deck.gl layer onClick; consumed by map click handler to skip clear. */
   const deckClickedRef = useRef(false);
 
-  // Initialize the map once.
+  // Initialize / swap map: MapLibre flat vs MapLibre + terrain DEM + fog (3D).
   useEffect(() => {
-    if (!containerRef.current || mapRef.current) return;
-    const preset = REGION_PRESETS[region];
+    const container = containerRef.current;
+    if (!container) return;
+
+    const preset = REGION_PRESETS[useStore.getState().region];
+    const isTerrain = mapViewMode === "terrain";
+
     const map = new maplibregl.Map({
-      container: containerRef.current,
-      style: STYLE_URL,
+      container,
+      style: OPENFREEMAP_STYLE_URL,
       center: preset.center,
-      zoom: preset.zoom,
+      zoom: isTerrain ? Math.min(preset.zoom + 2, 14) : preset.zoom,
+      pitch: isTerrain ? 48 : 0,
+      bearing: isTerrain ? -24 : 0,
+      maxPitch: 85,
     });
+
     map.addControl(new maplibregl.NavigationControl({ visualizePitch: true }), "top-right");
     map.addControl(new maplibregl.ScaleControl({ unit: "metric" }), "bottom-left");
 
@@ -166,6 +202,7 @@ export function MapView() {
       const zoom = map.getZoom();
       if (zoom < 7) return;
       const bounds = map.getBounds();
+      if (!bounds) return;
       const sw = bounds.getSouthWest();
       const ne = bounds.getNorthEast();
       const bbox: BBox = [sw.lng, sw.lat, ne.lng, ne.lat];
@@ -185,6 +222,40 @@ export function MapView() {
       mcooTimerRef.current = setTimeout(refreshMcoo, 800);
     });
 
+    function applyTerrain() {
+      if (!isTerrain) return;
+      if (map.getSource(TERRAIN_SOURCE_ID)) return;
+      // Do not call setFog here: incorrect fog with some styles fills the screen black.
+      map.addSource(TERRAIN_SOURCE_ID, {
+        type: "raster-dem",
+        tiles: [...TERRAIN_TILES],
+        tileSize: 256,
+        maxzoom: 12,
+        encoding: "mapbox",
+        attribution: '<a href="https://earth.jaxa.jp/">AW3D30 (JAXA)</a> via MapLibre demotiles',
+      });
+      const exaggeration = useStore.getState().layers.terrain3d ? 2 : 1.35;
+      map.setTerrain({ source: TERRAIN_SOURCE_ID, exaggeration });
+    }
+
+    function onStyleReady() {
+      try {
+        applyTerrain();
+      } catch {
+        /* terrain not supported or style conflict */
+      }
+      applyBasemapBuildings(map, useStore.getState().layers.buildings);
+    }
+
+    // Wait until the base style has painted; applying terrain too early can glitch with vector styles.
+    if (map.isStyleLoaded()) {
+      map.once("idle", onStyleReady);
+    } else {
+      map.once("style.load", () => {
+        map.once("idle", onStyleReady);
+      });
+    }
+
     mapRef.current = map;
     overlayRef.current = overlay;
     drawRef.current = draw;
@@ -196,8 +267,29 @@ export function MapView() {
       overlayRef.current = null;
       drawRef.current = null;
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [mapViewMode]);
+
+  // Terrain exaggeration (sidebar) when 3D terrain mode is active.
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || mapViewMode !== "terrain") return;
+    if (!map.isStyleLoaded() || !map.getSource(TERRAIN_SOURCE_ID)) return;
+    try {
+      map.setTerrain({
+        source: TERRAIN_SOURCE_ID,
+        exaggeration: layers.terrain3d ? 2 : 1.35,
+      });
+    } catch {
+      /* ignore */
+    }
+  }, [layers.terrain3d, mapViewMode]);
+
+  // Liberty includes 3D buildings only from ~zoom 13–14; widen slightly and allow hiding.
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map?.isStyleLoaded()) return;
+    applyBasemapBuildings(map, layers.buildings);
+  }, [layers.buildings]);
 
   // Fly to new region when the user changes presets; clear drawn polygon.
   useEffect(() => {
@@ -205,10 +297,26 @@ export function MapView() {
     if (!map) return;
     if (analysisMode === "preset") {
       const preset = REGION_PRESETS[region];
-      map.flyTo({ center: preset.center, zoom: preset.zoom, essential: true });
+      if (useStore.getState().mapViewMode === "terrain") {
+        map.flyTo({
+          center: preset.center,
+          zoom: Math.min(preset.zoom + 2, 14),
+          pitch: 48,
+          bearing: -24,
+          essential: true,
+        });
+      } else {
+        map.flyTo({
+          center: preset.center,
+          zoom: preset.zoom,
+          pitch: 0,
+          bearing: 0,
+          essential: true,
+        });
+      }
       drawRef.current?.deleteAll();
     }
-  }, [region, analysisMode]);
+  }, [region, analysisMode, mapViewMode]);
 
   // ── Memoised per-dataset deck.gl layers ────────────────────────
   // Each layer group only rebuilds when its own data changes, so AIS
@@ -316,6 +424,24 @@ export function MapView() {
         }),
       );
     }
+    if (layers.tunnels && mapSources.osmTunnels && osm.tunnels) {
+      const tunnelSegments = tunnelPathSegments(osm.tunnels as FeatureCollection);
+      if (tunnelSegments.length > 0) {
+        out.push(
+          new PathLayer({
+            id: "osm-tunnels",
+            data: tunnelSegments,
+            getPath: (d) => d.path,
+            getColor: [55, 188, 252, 228],
+            getWidth: 4,
+            widthMinPixels: 2,
+            pickable: true,
+            jointRounded: true,
+            capRounded: true,
+          }),
+        );
+      }
+    }
     if (layers.infrastructure && osm.infrastructure) {
       // Filter features by facility sub-layer toggles
       const facilityVisible = (f: Feature): boolean => {
@@ -411,10 +537,12 @@ export function MapView() {
     layers.landuse,
     layers.roads,
     layers.bridges,
+    layers.tunnels,
     layers.infrastructure,
     facilityLayers,
     mapSources.osmRoads,
     mapSources.osmBridges,
+    mapSources.osmTunnels,
     osm,
     clusterZoom,
   ]);
@@ -816,7 +944,13 @@ export function MapView() {
             if (!object || !mapRef.current) return;
             deckClickedRef.current = true;
             const expZoom = towerClusterIndex.getClusterExpansionZoom(object.clusterId);
-            mapRef.current.flyTo({ center: [object.lon, object.lat], zoom: expZoom, essential: true });
+            const oblique = useStore.getState().mapViewMode === "terrain";
+            mapRef.current.flyTo({
+              center: [object.lon, object.lat],
+              zoom: expZoom,
+              essential: true,
+              ...(oblique ? { pitch: 48, bearing: -24 } : { pitch: 0, bearing: 0 }),
+            });
           },
         }),
       );
@@ -867,7 +1001,7 @@ export function MapView() {
     }
 
     return out;
-  }, [layers.celltowers, celltowers, towerClusterIndex, clusterZoom, selectedTowerKeys, toggleTowerSelection]);
+  }, [layers.celltowers, celltowers, towerClusterIndex, clusterZoom, selectedTowerKeys, toggleTowerSelection, mapViewMode]);
 
   // Push all memoised layers to the overlay in render order.
   useEffect(() => {
@@ -878,7 +1012,16 @@ export function MapView() {
     });
   }, [mcooLayer, popLayer, osmLayers, digiroadLayers, chokepointLayers, celltowerLayers, aisLayer, satLayers]);
 
-  return <div ref={containerRef} className="map-container" style={{ width: "100%", height: "100%" }} />;
+  return (
+    <div className="map-container map-view-wrap">
+      <div
+        ref={containerRef}
+        key={mapViewMode}
+        className="map-view-gl"
+        style={{ width: "100%", height: "100%" }}
+      />
+    </div>
+  );
 }
 
 // --- MCOO resolution by zoom level ---
@@ -911,6 +1054,27 @@ function featureLabelPosition(feature: Feature): [number, number] {
     return geometry.coordinates[Math.floor(geometry.coordinates.length / 2)] as [number, number];
   }
   return [0, 0];
+}
+
+interface TunnelPathSeg {
+  path: [number, number][];
+  properties: Record<string, unknown>;
+}
+
+function tunnelPathSegments(fc: FeatureCollection): TunnelPathSeg[] {
+  const out: TunnelPathSeg[] = [];
+  for (const f of fc.features) {
+    const props = (f.properties ?? {}) as Record<string, unknown>;
+    const g = f.geometry;
+    if (g.type === "LineString") {
+      out.push({ path: g.coordinates as [number, number][], properties: props });
+    } else if (g.type === "MultiLineString") {
+      for (const line of g.coordinates) {
+        out.push({ path: line as [number, number][], properties: props });
+      }
+    }
+  }
+  return out;
 }
 
 function infrastructureEmoji(properties: Record<string, any> | null): string {
@@ -951,6 +1115,9 @@ function mapTooltip({ object, layer }: any) {
   }
   if (layer.id === "osm-bridges" || layer.id === "osm-bridge-icons") {
     return tooltip(buildOsmBridgeTooltip(object.properties ?? {}));
+  }
+  if (layer.id === "osm-tunnels") {
+    return tooltip(buildTunnelTooltip((object as TunnelPathSeg).properties ?? {}));
   }
   if (layer.id === "digiroad-bridges" || layer.id === "digiroad-bridge-icons") {
     return tooltip(buildDetailedBridgeTooltip(object as DigiroadBridge));
@@ -1063,6 +1230,18 @@ function buildOsmBridgeTooltip(properties: Record<string, any>): string {
     length: parseNumericTag(properties.length),
   });
   if (properties.bridge) lines.push(`Bridge tag: ${properties.bridge}`);
+  return lines.join("\n");
+}
+
+function buildTunnelTooltip(properties: Record<string, any>): string {
+  const hw = properties.highway != null ? String(properties.highway) : "road";
+  const lines = [
+    properties.name ?? properties["name:fi"] ?? "Tunnel",
+    `Highway: ${hw}`,
+  ];
+  if (properties.layer != null) lines.push(`Layer: ${properties.layer}`);
+  if (properties.tunnel && properties.tunnel !== "yes") lines.push(`Tunnel tag: ${properties.tunnel}`);
+  lines.push("Source: OpenStreetMap");
   return lines.join("\n");
 }
 
