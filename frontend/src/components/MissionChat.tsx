@@ -217,7 +217,7 @@ export function MissionChat({ onClose }: { onClose: () => void }) {
               <p className="user">{message.content}</p>
             )}
             {planInserted && plan && message.role === "user" && messages.findIndex((item) => item.role === "user") === index && (
-              <PlanSummary plan={plan} />
+              <PlanSummary brief={brief} context={context} plan={plan} />
             )}
           </div>
         ))}
@@ -286,10 +286,23 @@ export function MissionChat({ onClose }: { onClose: () => void }) {
   );
 }
 
-function PlanSummary({ plan }: { plan: MissionPlan }) {
+function PlanSummary({
+  brief,
+  context,
+  plan,
+}: {
+  brief: MissionBrief;
+  context: MissionContextSummary;
+  plan: MissionPlan;
+}) {
   return (
     <div className="plan-summary">
-      <h3>Initial Plan</h3>
+      <div className="plan-summary-header">
+        <h3>Initial Plan</h3>
+        <button type="button" onClick={() => downloadPlanPdf(brief, context, plan)}>
+          Export PDF
+        </button>
+      </div>
       <p>{plan.summary}</p>
       <ul>
         {plan.recommendedApproach.map((item) => <li key={item}>{item}</li>)}
@@ -300,4 +313,123 @@ function PlanSummary({ plan }: { plan: MissionPlan }) {
       </ul>
     </div>
   );
+}
+
+function downloadPlanPdf(brief: MissionBrief, context: MissionContextSummary, plan: MissionPlan) {
+  const lines = [
+    "Mission Plan",
+    `Region: ${context.regionName}`,
+    `Generated: ${new Date().toLocaleString()}`,
+    "",
+    "Mission Brief",
+    `Objective: ${brief.objective ?? "Not provided"}`,
+    `Desired end state: ${brief.endState ?? "Not provided"}`,
+    `Available forces: ${brief.forces ?? "Not provided"}`,
+    `Constraints / ROE: ${brief.constraints ?? "Not provided"}`,
+    `Timeline: ${brief.timeline ?? "Not provided"}`,
+    "",
+    "Summary",
+    plan.summary,
+    "",
+    "Recommended Approach",
+    ...plan.recommendedApproach.map((item, index) => `${index + 1}. ${item}`),
+    "",
+    "Key Risks",
+    ...plan.keyRisks.map((item) => `- ${item}`),
+    "",
+    "Data Used",
+    ...plan.dataUsed.map((item) => `- ${item}`),
+  ];
+
+  const pdf = buildTextPdf(lines);
+  const url = URL.createObjectURL(new Blob([pdf], { type: "application/pdf" }));
+  const anchor = document.createElement("a");
+  anchor.href = url;
+  anchor.download = `${slugify(context.regionName)}-mission-plan.pdf`;
+  anchor.click();
+  URL.revokeObjectURL(url);
+}
+
+function buildTextPdf(lines: string[]): string {
+  const wrappedLines = lines.flatMap((line) => wrapPdfLine(line, 88));
+  const pages = chunk(wrappedLines, 48);
+  const objects: string[] = [];
+  const pageObjectIds: number[] = [];
+
+  objects.push("<< /Type /Catalog /Pages 2 0 R >>");
+  objects.push("");
+  objects.push("<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>");
+
+  for (const pageLines of pages) {
+    const pageObjectId = objects.length + 1;
+    const contentObjectId = pageObjectId + 1;
+    pageObjectIds.push(pageObjectId);
+    objects.push(`<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 3 0 R >> >> /Contents ${contentObjectId} 0 R >>`);
+
+    const content = [
+      "BT",
+      "/F1 11 Tf",
+      "50 742 Td",
+      ...pageLines.flatMap((line, index) => [
+        index === 0 ? `(${escapePdfText(line)}) Tj` : "0 -14 Td",
+        ...(index === 0 ? [] : [`(${escapePdfText(line)}) Tj`]),
+      ]),
+      "ET",
+    ].join("\n");
+    objects.push(`<< /Length ${content.length} >>\nstream\n${content}\nendstream`);
+  }
+
+  objects[1] = `<< /Type /Pages /Kids [${pageObjectIds.map((id) => `${id} 0 R`).join(" ")}] /Count ${pageObjectIds.length} >>`;
+
+  let body = "%PDF-1.4\n";
+  const offsets = [0];
+  objects.forEach((object, index) => {
+    offsets.push(body.length);
+    body += `${index + 1} 0 obj\n${object}\nendobj\n`;
+  });
+  const xrefOffset = body.length;
+  body += `xref\n0 ${objects.length + 1}\n0000000000 65535 f \n`;
+  body += offsets
+    .slice(1)
+    .map((offset) => `${String(offset).padStart(10, "0")} 00000 n \n`)
+    .join("");
+  body += `trailer\n<< /Size ${objects.length + 1} /Root 1 0 R >>\nstartxref\n${xrefOffset}\n%%EOF`;
+  return body;
+}
+
+function wrapPdfLine(line: string, width: number): string[] {
+  if (!line) return [""];
+  const words = line.replace(/[^\x20-\x7E]/g, "?").split(/\s+/);
+  const result: string[] = [];
+  let current = "";
+  for (const word of words) {
+    const next = current ? `${current} ${word}` : word;
+    if (next.length <= width) {
+      current = next;
+      continue;
+    }
+    if (current) result.push(current);
+    current = word;
+  }
+  if (current) result.push(current);
+  return result;
+}
+
+function escapePdfText(value: string): string {
+  return value.replace(/[()\\]/g, "\\$&");
+}
+
+function slugify(value: string): string {
+  return value
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/(^-|-$)/g, "") || "mission";
+}
+
+function chunk<T>(items: T[], size: number): T[][] {
+  const pages: T[][] = [];
+  for (let index = 0; index < items.length; index += size) {
+    pages.push(items.slice(index, index + size));
+  }
+  return pages;
 }

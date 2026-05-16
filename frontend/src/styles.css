@@ -417,11 +417,38 @@ body,
   padding-top: 10px;
 }
 
+.plan-summary-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 6px;
+}
+
 .plan-summary h3 {
   margin: 0 0 6px;
   font-size: 14px;
   text-transform: uppercase;
   color: var(--text-dim);
+}
+
+.plan-summary-header h3 {
+  margin-bottom: 0;
+}
+
+.plan-summary-header button {
+  min-width: 0;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  background: transparent;
+  color: var(--text);
+  padding: 6px 9px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.plan-summary-header button:hover {
+  border-color: var(--accent);
 }
 
 .plan-summary p {
