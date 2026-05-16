@@ -9,6 +9,7 @@ import type {
   MissionPlanningStatus,
   ScenarioPlayback,
   ScenarioPlaybackRequest,
+  ScenarioWaypoint,
 } from "@ipb/shared";
 
 const REQUIRED_FIELDS: (keyof MissionBrief)[] = [
@@ -36,7 +37,7 @@ const CHAT_SYSTEM_PROMPT =
   "You are a concise mission-planning assistant. Answer the user's question directly. Use the mission brief and operational context when relevant. If the user asks a general factual question, answer it normally instead of forcing a mission-planning reply.";
 
 const PLAYBACK_SYSTEM_PROMPT =
-  "You create non-combat operational visualizations for mission briefings. Return concise JSON only with keys title, durationSeconds, entities, notes. entities must contain 2 to 6 items with id, label, kind, status, path. kind must be friendly, civilian, or support. status must be moving, holding, delayed, or evacuating. path must contain 2 to 5 normalized waypoints using x and y values from 0 to 1 inside the AO bounding box. Show movement, staging, support, and civilian routing only. Do not predict attacks, reactions, damage, destruction, casualties, or target effects.";
+  "You create non-combat operational visualizations for mission briefings. Return concise JSON only with keys title, durationSeconds, entities, notes. entities must contain 2 to 6 items with id, label, kind, status, startAnchorId, goalAnchorId, path. Choose startAnchorId and goalAnchorId only from the supplied mapAnchors list, based on the mission brief, named locations, and plan. kind must be friendly, civilian, or support. status must be moving, holding, delayed, or evacuating. path may contain 0 to 3 intermediate normalized waypoints using x and y values from 0 to 1 inside the AO bounding box; the system will snap the route endpoints to the selected map anchors. Show movement, staging, support, and civilian routing only. Do not predict attacks, reactions, damage, destruction, casualties, or target effects.";
 
 export function registerChatRoutes(app: Hono) {
   app.post("/api/chat", async (c) => {
@@ -317,15 +318,16 @@ async function buildScenarioPlayback(payload: ScenarioPlaybackRequest): Promise<
           populationCenters: payload.context.populationCenters,
           maritimeContacts: payload.context.maritimeContacts,
           roadNetwork: payload.context.roadNetwork,
+          mapAnchors: payload.context.mapAnchors,
         },
         plan: payload.plan,
       }),
     },
   ]);
-  return content ? parseScenarioPlayback(content) ?? fallback : fallback;
+  return content ? parseScenarioPlayback(content, payload) ?? fallback : fallback;
 }
 
-function parseScenarioPlayback(content: string): ScenarioPlayback | null {
+function parseScenarioPlayback(content: string, payload: ScenarioPlaybackRequest): ScenarioPlayback | null {
   try {
     const parsed = JSON.parse(extractJsonPayload(content)) as Partial<ScenarioPlayback>;
     if (
@@ -345,7 +347,6 @@ function parseScenarioPlayback(content: string): ScenarioPlayback | null {
         ["friendly", "civilian", "support"].includes(entity.kind) &&
         ["moving", "holding", "delayed", "evacuating"].includes(entity.status) &&
         Array.isArray(entity.path) &&
-        entity.path.length >= 2 &&
         entity.path.every((point) =>
           typeof point?.x === "number" &&
           typeof point?.y === "number" &&
@@ -355,6 +356,7 @@ function parseScenarioPlayback(content: string): ScenarioPlayback | null {
           point.y <= 1,
         ),
       )
+      .map((entity) => groundScenarioEntity(entity, payload))
       .slice(0, 6);
 
     if (entities.length === 0) return null;
@@ -370,6 +372,7 @@ function parseScenarioPlayback(content: string): ScenarioPlayback | null {
 }
 
 function buildFallbackPlayback({ context }: ScenarioPlaybackRequest): ScenarioPlayback {
+  const [start, middle, goal] = fallbackAnchors(context);
   return {
     title: `${context.regionName} scenario playback`,
     durationSeconds: 60,
@@ -379,25 +382,78 @@ function buildFallbackPlayback({ context }: ScenarioPlaybackRequest): ScenarioPl
         label: "Main force",
         kind: "friendly",
         status: "moving",
-        path: [{ x: 0.15, y: 0.75 }, { x: 0.42, y: 0.58 }, { x: 0.68, y: 0.44 }],
+        path: [start, middle, goal],
       },
       {
         id: "support-logistics",
         label: "Support",
         kind: "support",
         status: "moving",
-        path: [{ x: 0.12, y: 0.82 }, { x: 0.34, y: 0.68 }, { x: 0.48, y: 0.62 }],
+        path: [start, middle],
       },
       {
         id: "civilian-flow",
         label: "Civilian movement",
         kind: "civilian",
         status: "evacuating",
-        path: [{ x: 0.62, y: 0.46 }, { x: 0.74, y: 0.34 }, { x: 0.84, y: 0.22 }],
+        path: [goal, middle, start],
       },
     ],
     notes: ["Playback shows non-combat movement and routing only."],
   };
+}
+
+function groundScenarioEntity(
+  entity: ScenarioPlayback["entities"][number],
+  payload: ScenarioPlaybackRequest,
+): ScenarioPlayback["entities"][number] {
+  const anchors = payload.context.mapAnchors ?? [];
+  const namedPair = resolveNamedMissionAnchorPair(payload);
+  const useNamedPair = entity.kind === "civilian" && namedPair != null;
+  const start = useNamedPair
+    ? namedPair[0]
+    : anchors.find((anchor) => anchor.id === entity.startAnchorId);
+  const goal = useNamedPair
+    ? namedPair[1]
+    : anchors.find((anchor) => anchor.id === entity.goalAnchorId);
+  const fallback = fallbackAnchors(payload.context);
+  const normalizedStart = start ? anchorToWaypoint(start, payload.context.bbox) : fallback[0];
+  const normalizedGoal = goal ? anchorToWaypoint(goal, payload.context.bbox) : fallback[2];
+  return {
+    ...entity,
+    path: [normalizedStart, ...entity.path.slice(0, 3), normalizedGoal],
+  };
+}
+
+function resolveNamedMissionAnchorPair(
+  payload: ScenarioPlaybackRequest,
+): [NonNullable<MissionContextSummary["mapAnchors"]>[number], NonNullable<MissionContextSummary["mapAnchors"]>[number]] | null {
+  const anchors = payload.context.mapAnchors ?? [];
+  const objective = payload.brief.objective?.toLowerCase() ?? "";
+  const matches = anchors
+    .map((anchor) => ({ anchor, index: objective.indexOf(anchor.label.toLowerCase()) }))
+    .filter((entry) => entry.index >= 0)
+    .sort((a, b) => a.index - b.index);
+  if (matches.length < 2) return null;
+  return [matches[0].anchor, matches[1].anchor];
+}
+
+function fallbackAnchors(context: MissionContextSummary): [ScenarioWaypoint, ScenarioWaypoint, ScenarioWaypoint] {
+  const anchors = context.mapAnchors ?? [];
+  const start = anchors[0] ? anchorToWaypoint(anchors[0], context.bbox) : { x: 0.15, y: 0.75 };
+  const goal = anchors[1] ? anchorToWaypoint(anchors[1], context.bbox) : { x: 0.68, y: 0.44 };
+  return [start, midpoint(start, goal), goal];
+}
+
+function anchorToWaypoint(anchor: { lon: number; lat: number }, bbox: MissionContextSummary["bbox"]): ScenarioWaypoint {
+  return {
+    x: clamp((anchor.lon - bbox[0]) / (bbox[2] - bbox[0]), 0, 1),
+    y: clamp(1 - (anchor.lat - bbox[1]) / (bbox[3] - bbox[1]), 0, 1),
+  };
+}
+
+function midpoint(a: ScenarioWaypoint, b: ScenarioWaypoint): ScenarioWaypoint {
+  return { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
 }
 
 function clamp(value: number, min: number, max: number): number {

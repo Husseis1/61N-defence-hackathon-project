@@ -33,9 +33,9 @@ export const REGION_PRESETS: Record<TargetRegion, RegionPreset> = {
     id: "archipelago-sea",
     name: "Archipelago Sea",
     description: "Littoral environment, island chains, maritime chokepoints",
-    center: [21.8, 60.2],
+    center: [21.25, 60.25],
     zoom: 8,
-    bbox: [20.5, 59.8, 23.0, 60.8],
+    bbox: [19.5, 59.8, 23.0, 60.8],
   },
   "north-karelia": {
     id: "north-karelia",
@@ -288,6 +288,15 @@ export interface MissionContextSummary {
   populationCenters: string[];
   maritimeContacts: string[];
   upcomingSatellitePasses: string[];
+  mapAnchors?: MapAnchor[];
+}
+
+export interface MapAnchor {
+  id: string;
+  label: string;
+  kind: "population" | "chokepoint";
+  lon: number;
+  lat: number;
 }
 
 export interface MissionPlan {
@@ -311,6 +320,8 @@ export interface ScenarioEntity {
   kind: ScenarioEntityKind;
   status: ScenarioEntityStatus;
   path: ScenarioWaypoint[];
+  startAnchorId?: string;
+  goalAnchorId?: string;
 }
 
 export interface ScenarioPlayback {

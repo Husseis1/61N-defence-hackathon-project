@@ -166,7 +166,7 @@ body,
 .chat-panel {
   height: 100%;
   display: grid;
-  grid-template-rows: auto minmax(180px, 1fr) auto auto auto auto;
+  grid-template-rows: auto minmax(0, 1fr) auto;
   gap: 12px;
   margin-bottom: 0;
   box-shadow: 0 18px 48px rgba(0, 0, 0, 0.36);
@@ -219,6 +219,47 @@ body,
 
 .brief-grid strong {
   font-size: 14px;
+}
+
+.chat-main {
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.chat-history {
+  min-height: 0;
+  display: grid;
+  align-content: start;
+  gap: 8px;
+  flex: 1 1 180px;
+}
+
+.chat-history.collapsed {
+  flex: 0 0 auto;
+}
+
+.chat-history-toggle {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  background: rgba(78, 161, 255, 0.12);
+  color: var(--text);
+  padding: 7px 9px;
+  cursor: pointer;
+}
+
+.chat-history-toggle span {
+  color: var(--text);
+  font-size: 14px;
+}
+
+.chat-history-toggle strong {
+  font-size: 15px;
 }
 
 .messages {
@@ -494,7 +535,7 @@ body,
   display: grid;
   gap: 10px;
   min-height: 0;
-  max-height: 34vh;
+  flex: 1 1 auto;
   overflow-y: auto;
 }
 

@@ -47,6 +47,7 @@ export function MissionChat({ onClose }: { onClose: () => void }) {
   const [draftPlan, setDraftPlan] = useState("");
   const [playbackPending, setPlaybackPending] = useState(false);
   const [playbackError, setPlaybackError] = useState("");
+  const [chatHistoryOpen, setChatHistoryOpen] = useState(true);
   const scenarioPlayback = useStore((s) => s.scenarioPlayback);
   const setScenarioPlayback = useStore((s) => s.setScenarioPlayback);
   const latestPlan = planVersions[planVersions.length - 1];
@@ -114,6 +115,30 @@ export function MissionChat({ onClose }: { onClose: () => void }) {
         .filter((pass) => new Date(pass.startUTC) > new Date())
         .slice(0, 6)
         .map((pass) => `${pass.satName} (${pass.category}) at ${pass.startUTC}`) ?? [],
+      mapAnchors: [
+        ...(population?.places
+          .slice()
+          .sort((a, b) => b.population - a.population)
+          .slice(0, 40)
+          .map((place) => ({
+            id: `population-${place.name.toLowerCase().replace(/[^a-z0-9]+/g, "-")}`,
+            label: place.name,
+            kind: "population" as const,
+            lon: place.lon,
+            lat: place.lat,
+          })) ?? []),
+        ...(chokepoints?.nodes
+          .slice()
+          .sort((a, b) => b.normalizedScore - a.normalizedScore)
+          .slice(0, 6)
+          .map((node, index) => ({
+            id: `chokepoint-${index + 1}`,
+            label: node.roadNames.join(" / ") || `Chokepoint ${index + 1}`,
+            kind: "chokepoint" as const,
+            lon: node.lon,
+            lat: node.lat,
+          })) ?? []),
+      ],
     };
   }, [activeBbox, chokepoints, digiroad, light, mcoo, osm, population, region, satellite, vessels, weather]);
 
@@ -216,20 +241,34 @@ export function MissionChat({ onClose }: { onClose: () => void }) {
         </div>
       </div>
 
-      <div className="messages">
-        {messages.map((message, index) => (
-          <div className="message-block" key={`${message.role}-${index}`}>
-            {message.role === "assistant" ? (
-              <div className="assistant markdown-message">
-                <ReactMarkdown>{message.content}</ReactMarkdown>
-              </div>
-            ) : (
-              <p className="user">{message.content}</p>
-            )}
-          </div>
-        ))}
-        {!started && (
-          <form className="starter-brief-form" onSubmit={submitStarterBrief}>
+      <div className="chat-main">
+        <div className={`chat-history ${chatHistoryOpen ? "" : "collapsed"}`}>
+          <button
+            className="chat-history-toggle"
+            type="button"
+            aria-expanded={chatHistoryOpen}
+            onClick={() => setChatHistoryOpen((open) => !open)}
+          >
+            <span>Chat history</span>
+            <strong>{chatHistoryOpen ? "v" : ">"}</strong>
+          </button>
+          {chatHistoryOpen && (
+            <div className="messages">
+              {messages.map((message, index) => (
+                <div className="message-block" key={`${message.role}-${index}`}>
+                  {message.role === "assistant" ? (
+                    <div className="assistant markdown-message">
+                      <ReactMarkdown>{message.content}</ReactMarkdown>
+                    </div>
+                  ) : (
+                    <p className="user">{message.content}</p>
+                  )}
+                </div>
+              ))}
+            </div>
+          )}
+          {!started && (
+            <form className="starter-brief-form" onSubmit={submitStarterBrief}>
             <div className="starter-form-actions">
               <span>Starter brief</span>
               <button
@@ -255,29 +294,29 @@ export function MissionChat({ onClose }: { onClose: () => void }) {
               </label>
             ))}
             <button disabled={pending}>Start planning</button>
-          </form>
-        )}
-      </div>
+            </form>
+          )}
+        </div>
 
-      {pending && planningStatus && (
-        <div className="planning-progress" aria-live="polite">
+        {pending && planningStatus && (
+          <div className="planning-progress" aria-live="polite">
           <div>
             <span>Planning</span>
             <strong>{planningStatus.label}</strong>
           </div>
           <progress value={planningStatus.progress} max={100} />
-        </div>
-      )}
+          </div>
+        )}
 
-      {pending && draftPlan && (
-        <div className="draft-plan">
+        {pending && draftPlan && (
+          <div className="draft-plan">
           <h3>Live Draft</h3>
           <pre>{draftPlan}</pre>
-        </div>
-      )}
+          </div>
+        )}
 
-      {latestPlan && (
-        <div className="playback-controls">
+        {latestPlan && (
+          <div className="playback-controls">
           <div>
             <span>Latest operational plan</span>
             <strong>{latestPlan.version}</strong>
@@ -299,13 +338,13 @@ export function MissionChat({ onClose }: { onClose: () => void }) {
           >
             {playbackPending ? "Building playback..." : scenarioPlayback ? "Refresh playback" : "Animate on map"}
           </button>
-        </div>
-      )}
+          </div>
+        )}
 
-      {playbackError && <p className="playback-error">{playbackError}</p>}
+        {playbackError && <p className="playback-error">{playbackError}</p>}
 
-      {planVersions.length > 0 && (
-        <div className="plan-history">
+        {planVersions.length > 0 && (
+          <div className="plan-history">
           {planVersions.map((entry) => (
             <PlanSummary
               key={entry.version}
@@ -315,8 +354,9 @@ export function MissionChat({ onClose }: { onClose: () => void }) {
               version={entry.version}
             />
           ))}
-        </div>
-      )}
+          </div>
+        )}
+      </div>
 
       {started && (
         <form className="chat-form" onSubmit={submit}>
