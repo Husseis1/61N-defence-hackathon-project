@@ -21,6 +21,7 @@ import { registerDigiroadRoutes } from "./routes/digiroad.js";
 import { registerChokepointRoutes } from "./routes/chokepoints.js";
 import { registerCellTowerRoutes } from "./routes/celltowers.js";
 import { registerStatusRoutes } from "./routes/status.js";
+import { registerChatRoutes } from "./routes/chat.js";
 
 const app = new Hono();
 
@@ -39,6 +40,7 @@ app.get("/", (c) =>
 app.get("/api/health", (c) => c.json({ status: "ok", time: new Date().toISOString() }));
 
 registerStatusRoutes(app);
+registerChatRoutes(app);
 registerOsmRoutes(app);
 registerWeatherRoutes(app);
 registerLightRoutes(app);

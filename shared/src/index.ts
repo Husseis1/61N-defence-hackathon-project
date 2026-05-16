@@ -236,6 +236,90 @@ export interface PopulationAnalysis {
   retrievedAt: string;
 }
 
+// ---------- Mission planning chat ----------
+
+export interface MissionBrief {
+  objective?: string;
+  endState?: string;
+  forces?: string;
+  constraints?: string;
+  timeline?: string;
+  riskTolerance?: string;
+  support?: string;
+}
+
+export interface MissionContextSummary {
+  regionName: string;
+  regionDescription: string;
+  bbox: BBox;
+  roadsLoaded: number;
+  bridgesLoaded: number;
+  facilitiesLoaded: number;
+  vesselCount: number;
+  satellitePasses: number;
+  populationEstimate?: number;
+  mcooCells?: number;
+  chokepointCount?: number;
+  currentWeather?: {
+    temperatureC: number;
+    windSpeedMs: number;
+    precipitationMm: number;
+    visibilityKm?: number;
+    cloudCoverPct?: number;
+  };
+  weatherHighlights: string[];
+  lightHighlights: string[];
+  mobility?: {
+    goPercent: number;
+    slowGoPercent: number;
+    noGoPercent: number;
+    avgElevation: number;
+    maxSlope: number;
+  };
+  roadNetwork?: {
+    totalRoadKm: number;
+    segments: number;
+    bridges: number;
+    restrictedBridges: number;
+    mainClasses: string[];
+  };
+  topChokepoints: string[];
+  populationCenters: string[];
+  maritimeContacts: string[];
+  upcomingSatellitePasses: string[];
+}
+
+export interface MissionPlan {
+  summary: string;
+  recommendedApproach: string[];
+  keyRisks: string[];
+  dataUsed: string[];
+}
+
+export interface MissionChatRequest {
+  message: string;
+  brief: MissionBrief;
+  context: MissionContextSummary;
+  mode?: "plan" | "chat";
+}
+
+export interface MissionChatResponse {
+  reply: string;
+  brief: MissionBrief;
+  readyForPlan: boolean;
+  plan?: MissionPlan;
+}
+
+export interface MissionPlanningStatus {
+  stage: "brief" | "context" | "model" | "synthesis";
+  label: string;
+  progress: number;
+}
+
+export interface MissionDraftUpdate {
+  content: string;
+}
+
 // ---------- Digiroad (Finnish road network) ----------
 
 export interface DigiroadSegment {

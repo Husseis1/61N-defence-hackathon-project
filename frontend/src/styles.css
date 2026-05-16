@@ -131,7 +131,7 @@ body,
   right: 12px;
   bottom: 12px;
   z-index: 5;
-  width: min(420px, calc(100vw - 24px));
+  width: min(560px, calc(100vw - 24px));
 }
 
 .mission-chat-drawer[hidden] {
@@ -157,6 +157,7 @@ body,
 
 .chat-header h2 {
   margin-bottom: 0;
+  font-size: 16px;
 }
 
 .chat-close {
@@ -187,12 +188,12 @@ body,
 
 .brief-grid span {
   color: var(--text-dim);
-  font-size: 10px;
+  font-size: 13px;
   text-transform: capitalize;
 }
 
 .brief-grid strong {
-  font-size: 11px;
+  font-size: 14px;
 }
 
 .messages {
@@ -203,12 +204,19 @@ body,
   gap: 8px;
 }
 
-.messages p {
+.message-block {
+  display: grid;
+  gap: 8px;
+}
+
+.messages p,
+.markdown-message {
   margin: 0;
   padding: 9px 10px;
   border-radius: 6px;
-  font-size: 12px;
+  font-size: 15px;
   line-height: 1.4;
+  white-space: pre-line;
 }
 
 .messages .assistant {
@@ -219,19 +227,149 @@ body,
   background: rgba(76, 175, 80, 0.14);
 }
 
+.markdown-message > :first-child {
+  margin-top: 0;
+}
+
+.markdown-message > :last-child {
+  margin-bottom: 0;
+}
+
+.markdown-message p {
+  margin: 0 0 10px;
+  padding: 0;
+}
+
+.markdown-message ol,
+.markdown-message ul {
+  margin: 0 0 10px;
+  padding-left: 20px;
+}
+
+.markdown-message li + li {
+  margin-top: 4px;
+}
+
 .chat-form {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
   gap: 8px;
 }
 
-.chat-form input {
+.chat-form textarea,
+.starter-brief-form textarea {
   min-width: 0;
+  min-height: 72px;
+  resize: vertical;
   border: 1px solid var(--border);
   border-radius: 4px;
   background: var(--panel);
   color: var(--text);
   padding: 9px 10px;
+  font: inherit;
+  font-size: 15px;
+}
+
+.starter-brief-form {
+  display: grid;
+  gap: 8px;
+  align-content: start;
+}
+
+.starter-form-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.starter-form-actions span {
+  color: var(--text-dim);
+  font-size: 14px;
+}
+
+.starter-form-actions button {
+  min-width: 0;
+  padding: 6px 9px;
+  background: transparent;
+  border: 1px solid var(--border);
+  color: var(--text);
+}
+
+.starter-brief-form label {
+  display: grid;
+  gap: 4px;
+}
+
+.starter-brief-form label span {
+  color: var(--text-dim);
+  font-size: 14px;
+}
+
+.starter-brief-form textarea {
+  min-height: 52px;
+}
+
+.starter-brief-form button {
+  justify-self: end;
+  min-width: 110px;
+  border: 0;
+  border-radius: 4px;
+  background: var(--accent);
+  color: #fff;
+  padding: 9px 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.planning-progress {
+  display: grid;
+  gap: 6px;
+}
+
+.planning-progress div {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 14px;
+}
+
+.planning-progress strong {
+  color: var(--text-dim);
+  font-weight: 500;
+}
+
+.planning-progress progress {
+  width: 100%;
+  height: 8px;
+}
+
+.draft-plan {
+  display: grid;
+  gap: 6px;
+  min-height: 0;
+}
+
+.draft-plan h3 {
+  margin: 0;
+  color: var(--text-dim);
+  font-size: 14px;
+  text-transform: uppercase;
+}
+
+.draft-plan pre {
+  margin: 0;
+  max-height: 160px;
+  overflow: auto;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  background: rgba(255, 255, 255, 0.03);
+  padding: 10px;
+  white-space: pre-wrap;
+  word-break: break-word;
+  color: var(--text);
+  font: inherit;
+  font-size: 14px;
 }
 
 .chat-form button {
@@ -256,15 +394,23 @@ body,
 
 .plan-summary h3 {
   margin: 0 0 6px;
-  font-size: 11px;
+  font-size: 14px;
   text-transform: uppercase;
   color: var(--text-dim);
 }
 
 .plan-summary p {
   margin: 0;
-  font-size: 12px;
+  font-size: 15px;
   line-height: 1.4;
+}
+
+.plan-summary ul {
+  margin: 8px 0 10px;
+  padding-left: 18px;
+  color: var(--text);
+  font-size: 15px;
+  line-height: 1.45;
 }
 
 .layer-toggle {

@@ -4,3 +4,4 @@ httpx==0.28.1
 pydantic==2.11.4
 sgp4==2.24
 pytest==8.3.5
+ollama==0.3.3
