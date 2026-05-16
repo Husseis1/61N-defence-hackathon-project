@@ -26,6 +26,7 @@ import type { Feature, Polygon } from "geojson";
 export type LayerId =
   | "roads"
   | "bridges"
+  | "tunnels"
   | "infrastructure"
   | "landuse"
   | "ais"
@@ -41,6 +42,7 @@ export type LayerId =
 export interface VisibleLayers {
   roads: boolean;
   bridges: boolean;
+  tunnels: boolean;
   infrastructure: boolean;
   landuse: boolean;
   ais: boolean;
@@ -79,6 +81,7 @@ export interface VisibleMapSources {
   osmRoads: boolean;
   analysisRoads: boolean;
   osmBridges: boolean;
+  osmTunnels: boolean;
   analysisBridges: boolean;
 }
 
@@ -171,16 +174,17 @@ export const useStore = create<AppState>((set) => ({
   analysisMode: "preset",
   setAnalysisMode: (m) => set({ analysisMode: m }),
 
-  mapViewMode: "classic",
+  mapViewMode: "terrain",
   setMapViewMode: (m) => set({ mapViewMode: m }),
 
   analysisVersion: 0,
   triggerAnalysis: () => set((s) => ({ analysisVersion: s.analysisVersion + 1 })),
 
   layers: {
-    roads: false,
-    bridges: false,
-    infrastructure: false,
+    roads: true,
+    bridges: true,
+    tunnels: true,
+    infrastructure: true,
     landuse: false,
     ais: false,
     satellites: false,
@@ -207,20 +211,21 @@ export const useStore = create<AppState>((set) => ({
   toggleMaritimeLayer: (l) =>
     set((s) => ({ maritimeLayers: { ...s.maritimeLayers, [l]: !s.maritimeLayers[l] } })),
   facilityLayers: {
-    hospitals: false,
-    fuel: false,
-    police: false,
-    fire: false,
-    airports: false,
-    comms: false,
-    power: false,
+    hospitals: true,
+    fuel: true,
+    police: true,
+    fire: true,
+    airports: true,
+    comms: true,
+    power: true,
   },
   toggleFacilityLayer: (l) =>
     set((s) => ({ facilityLayers: { ...s.facilityLayers, [l]: !s.facilityLayers[l] } })),
   mapSources: {
-    osmRoads: false,
+    osmRoads: true,
     analysisRoads: false,
-    osmBridges: false,
+    osmBridges: true,
+    osmTunnels: true,
     analysisBridges: false,
   },
   toggleMapSource: (source) =>

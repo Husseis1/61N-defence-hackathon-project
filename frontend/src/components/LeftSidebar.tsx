@@ -6,6 +6,7 @@ import * as turf from "@turf/turf";
 const LAYERS: { id: LayerId; label: string; group: string }[] = [
   { id: "roads", label: "Roads", group: "Infrastructure" },
   { id: "bridges", label: "Bridges (chokepoints)", group: "Infrastructure" },
+  { id: "tunnels", label: "Tunnels (OSM highway)", group: "Infrastructure" },
   { id: "infrastructure", label: "Key facilities", group: "Infrastructure" },
   { id: "digiroad", label: "Digiroad (FI roads)", group: "Infrastructure" },
   { id: "chokepoints", label: "Chokepoints (centrality)", group: "Infrastructure" },
@@ -279,6 +280,18 @@ export function LeftSidebar() {
             <span>Bridge details ({digiroad?.source ?? "OSM bridge tags"})</span>
           </label>
         </div>
+        <div className="source-toggle-group">
+          <span>Tunnels</span>
+          <label className="layer-toggle sublayer-toggle">
+            <input
+              type="checkbox"
+              checked={mapSources.osmTunnels}
+              onChange={() => toggleMapSource("osmTunnels")}
+              disabled={!layers.tunnels}
+            />
+            <span>OpenStreetMap geometry</span>
+          </label>
+        </div>
       </div>
 
       <div className="panel">
@@ -290,6 +303,10 @@ export function LeftSidebar() {
         <div className="stat">
           <span className="label">Bridges</span>
           <span className="value">{osm.bridges?.meta.elementCount ?? "—"}</span>
+        </div>
+        <div className="stat">
+          <span className="label">Tunnels</span>
+          <span className="value">{osm.tunnels?.meta.elementCount ?? "—"}</span>
         </div>
         <div className="stat">
           <span className="label">Key facilities</span>

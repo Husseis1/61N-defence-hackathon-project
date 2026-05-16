@@ -37,7 +37,7 @@ export function App() {
         if (!cancelled) fn(v);
       };
       const osmTask = (async () => {
-        for (const layer of ["roads", "bridges", "infrastructure", "landuse"] as const) {
+        for (const layer of ["roads", "bridges", "tunnels", "infrastructure", "landuse"] as const) {
           try {
             const fc = await api.osm(layer, bbox);
             if (!cancelled) setOsm(layer, fc);

@@ -424,6 +424,24 @@ export function MapView() {
         }),
       );
     }
+    if (layers.tunnels && mapSources.osmTunnels && osm.tunnels) {
+      const tunnelSegments = tunnelPathSegments(osm.tunnels as FeatureCollection);
+      if (tunnelSegments.length > 0) {
+        out.push(
+          new PathLayer({
+            id: "osm-tunnels",
+            data: tunnelSegments,
+            getPath: (d) => d.path,
+            getColor: [55, 188, 252, 228],
+            getWidth: 4,
+            widthMinPixels: 2,
+            pickable: true,
+            jointRounded: true,
+            capRounded: true,
+          }),
+        );
+      }
+    }
     if (layers.infrastructure && osm.infrastructure) {
       // Filter features by facility sub-layer toggles
       const facilityVisible = (f: Feature): boolean => {
@@ -519,10 +537,12 @@ export function MapView() {
     layers.landuse,
     layers.roads,
     layers.bridges,
+    layers.tunnels,
     layers.infrastructure,
     facilityLayers,
     mapSources.osmRoads,
     mapSources.osmBridges,
+    mapSources.osmTunnels,
     osm,
     clusterZoom,
   ]);
@@ -1036,6 +1056,27 @@ function featureLabelPosition(feature: Feature): [number, number] {
   return [0, 0];
 }
 
+interface TunnelPathSeg {
+  path: [number, number][];
+  properties: Record<string, unknown>;
+}
+
+function tunnelPathSegments(fc: FeatureCollection): TunnelPathSeg[] {
+  const out: TunnelPathSeg[] = [];
+  for (const f of fc.features) {
+    const props = (f.properties ?? {}) as Record<string, unknown>;
+    const g = f.geometry;
+    if (g.type === "LineString") {
+      out.push({ path: g.coordinates as [number, number][], properties: props });
+    } else if (g.type === "MultiLineString") {
+      for (const line of g.coordinates) {
+        out.push({ path: line as [number, number][], properties: props });
+      }
+    }
+  }
+  return out;
+}
+
 function infrastructureEmoji(properties: Record<string, any> | null): string {
   if (properties?.amenity === "hospital" || properties?.amenity === "clinic") return "🏥";
   if (properties?.amenity === "fuel") return "⛽";
@@ -1074,6 +1115,9 @@ function mapTooltip({ object, layer }: any) {
   }
   if (layer.id === "osm-bridges" || layer.id === "osm-bridge-icons") {
     return tooltip(buildOsmBridgeTooltip(object.properties ?? {}));
+  }
+  if (layer.id === "osm-tunnels") {
+    return tooltip(buildTunnelTooltip((object as TunnelPathSeg).properties ?? {}));
   }
   if (layer.id === "digiroad-bridges" || layer.id === "digiroad-bridge-icons") {
     return tooltip(buildDetailedBridgeTooltip(object as DigiroadBridge));
@@ -1186,6 +1230,18 @@ function buildOsmBridgeTooltip(properties: Record<string, any>): string {
     length: parseNumericTag(properties.length),
   });
   if (properties.bridge) lines.push(`Bridge tag: ${properties.bridge}`);
+  return lines.join("\n");
+}
+
+function buildTunnelTooltip(properties: Record<string, any>): string {
+  const hw = properties.highway != null ? String(properties.highway) : "road";
+  const lines = [
+    properties.name ?? properties["name:fi"] ?? "Tunnel",
+    `Highway: ${hw}`,
+  ];
+  if (properties.layer != null) lines.push(`Layer: ${properties.layer}`);
+  if (properties.tunnel && properties.tunnel !== "yes") lines.push(`Tunnel tag: ${properties.tunnel}`);
+  lines.push("Source: OpenStreetMap");
   return lines.join("\n");
 }
 
