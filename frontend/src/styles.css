@@ -481,15 +481,16 @@ body,
   min-width: 0;
   border: 1px solid var(--border);
   border-radius: 4px;
-  background: transparent;
-  color: var(--text);
+  background: #d7dce3;
+  color: #1b2433;
   padding: 6px 9px;
   font-weight: 600;
   cursor: pointer;
 }
 
 .plan-summary-header button:hover {
-  border-color: var(--accent);
+  border-color: #eef2f7;
+  background: #e6ebf1;
 }
 
 .playback-controls {
