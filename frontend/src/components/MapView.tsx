@@ -718,9 +718,10 @@ function buildDetailedBridgeTooltip(bridge: DigiroadBridge): string {
   return lines.join("\n");
 }
 
-function buildVesselTooltip(vessel: { shipName?: string; mmsi: number; shipType?: number; speedKnots?: number; courseDeg?: number }): string {
+function buildVesselTooltip(vessel: { shipName?: string; mmsi: number; shipType?: number; destination?: string; speedKnots?: number; courseDeg?: number }): string {
   const lines = [vessel.shipName || `Vessel ${vessel.mmsi}`, `MMSI: ${vessel.mmsi}`];
   if (vessel.shipType != null) lines.push(`Ship type: ${vessel.shipType}`);
+  lines.push(`Destination: ${vessel.destination ?? "Unknown"}`);
   if (vessel.speedKnots != null) lines.push(`Speed: ${vessel.speedKnots.toFixed(1)} kn`);
   if (vessel.courseDeg != null) lines.push(`Course: ${vessel.courseDeg.toFixed(0)}°`);
   return lines.join("\n");

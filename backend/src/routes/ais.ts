@@ -21,7 +21,7 @@ interface VesselRecord {
 
 class AisStore {
   private byMmsi = new Map<number, VesselRecord>();
-  private staticData = new Map<number, Pick<AisVessel, "shipName" | "shipType">>();
+  private staticData = new Map<number, Pick<AisVessel, "shipName" | "shipType" | "destination">>();
   private maxAgeMs = 1000 * 60 * 15; // 15 minutes
   private maxTrackPoints = 48;
 
@@ -35,13 +35,14 @@ class AisStore {
         ...v,
         shipName: v.shipName ?? staticData?.shipName,
         shipType: v.shipType ?? staticData?.shipType,
+        destination: v.destination ?? staticData?.destination,
       },
       receivedAt: Date.now(),
       track,
     });
   }
 
-  upsertStaticData(mmsi: number, data: Pick<AisVessel, "shipName" | "shipType">) {
+  upsertStaticData(mmsi: number, data: Pick<AisVessel, "shipName" | "shipType" | "destination">) {
     this.staticData.set(mmsi, data);
     const existing = this.byMmsi.get(mmsi);
     if (existing) {
@@ -51,6 +52,7 @@ class AisStore {
           ...existing.vessel,
           shipName: data.shipName ?? existing.vessel.shipName,
           shipType: data.shipType ?? existing.vessel.shipType,
+          destination: data.destination ?? existing.vessel.destination,
         },
       });
     }
@@ -85,6 +87,11 @@ function appendTrackPoint(track: AisTrackPoint[], point: AisTrackPoint, maxTrack
     return track;
   }
   return [...track, point].slice(-maxTrackPoints);
+}
+
+function cleanAisText(value: string | undefined): string | undefined {
+  const cleaned = value?.replace(/@+$/g, "").trim();
+  return cleaned || undefined;
 }
 
 /** Connect to AISStream and feed `store`. Auto-reconnects with backoff. */
@@ -134,7 +141,7 @@ function startAisStream() {
               TrueHeading?: number;
               NavigationalStatus?: number;
             };
-            ShipStaticData?: { UserID: number; Name?: string; Type?: number };
+            ShipStaticData?: { UserID: number; Name?: string; Type?: number; Destination?: string };
           };
         };
 
@@ -161,6 +168,7 @@ function startAisStream() {
           store.upsertStaticData(staticData.UserID, {
             shipName: staticData.Name?.trim(),
             shipType: staticData.Type,
+            destination: cleanAisText(staticData.Destination),
           });
         }
       } catch {

@@ -127,6 +127,7 @@ export interface AisVessel {
   mmsi: number;
   shipName?: string;
   shipType?: number;
+  destination?: string;
   position: Feature<Point>;
   track?: AisTrackPoint[];
   speedKnots?: number;
