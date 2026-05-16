@@ -35,11 +35,18 @@ export function App() {
       const guard = <T,>(fn: (v: T) => void) => (v: T) => {
         if (!cancelled) fn(v);
       };
+      const osmTask = (async () => {
+        for (const layer of ["roads", "bridges", "infrastructure", "landuse"] as const) {
+          try {
+            const fc = await api.osm(layer, bbox);
+            if (!cancelled) setOsm(layer, fc);
+          } catch {
+            /* continue loading the remaining OSM layers */
+          }
+        }
+      })();
       const tasks: Promise<void>[] = [
-        api.osm("roads", bbox).then(guard((fc) => setOsm("roads", fc))).catch(() => {}),
-        api.osm("bridges", bbox).then(guard((fc) => setOsm("bridges", fc))).catch(() => {}),
-        api.osm("infrastructure", bbox).then(guard((fc) => setOsm("infrastructure", fc))).catch(() => {}),
-        api.osm("landuse", bbox).then(guard((fc) => setOsm("landuse", fc))).catch(() => {}),
+        osmTask,
         api.weather(bbox).then(guard((w) => setWeather(w))).catch(() => setWeather(null)),
         api.light(bbox).then(guard((r) => setLight(r.table))).catch(() => {}),
         api.ais(bbox).then(guard((r) => setVessels(r.vessels))).catch(() => {}),

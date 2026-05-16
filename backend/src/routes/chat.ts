@@ -70,17 +70,29 @@ export function registerChatRoutes(app: Hono) {
           controller.enqueue(encoder.encode(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`));
         };
 
-        for (const status of planningStatuses(brief, payload.context)) {
+        for (const status of payload.mode === "chat" ? chatStatuses(payload.message) : planningStatuses(brief, payload.context)) {
           send("status", status);
           await sleep(180);
         }
 
-        const plan = await streamMissionPlan(
-          brief,
-          payload.context,
-          (status) => send("status", status),
-          (draft) => send("draft", draft),
-        );
+        if (payload.mode === "chat") {
+          const reply = await streamChatReply(
+            payload.message,
+            brief,
+            payload.context,
+            (status) => send("status", status),
+            (draft) => send("draft", draft),
+          );
+          send("result", {
+            reply,
+            brief,
+            readyForPlan: true,
+          } satisfies MissionChatResponse);
+          controller.close();
+          return;
+        }
+
+        const plan = await streamMissionPlan(brief, payload.context, (status) => send("status", status), (draft) => send("draft", draft));
         send("result", {
           reply:
             "I have enough detail to begin planning. I used the current operational picture to build an initial course of action and highlighted the main risks.",
@@ -116,6 +128,14 @@ function planningStatuses(brief: MissionBrief, context: MissionContextSummary): 
     },
     { stage: "model", label: "Generating candidate course of action with the local model", progress: 88 },
     { stage: "synthesis", label: "Synthesizing recommendation and key risks", progress: 96 },
+  ];
+}
+
+function chatStatuses(message: string): MissionPlanningStatus[] {
+  return [
+    { stage: "brief", label: `Reading follow-up question: ${message}`, progress: 20 },
+    { stage: "context", label: "Checking mission brief and operational context", progress: 52 },
+    { stage: "model", label: "Generating answer with the local model", progress: 82 },
   ];
 }
 
@@ -195,12 +215,13 @@ function parseTemplateFields(message: string): MissionBrief {
 
 async function buildMissionPlan(brief: MissionBrief, context: MissionContextSummary): Promise<MissionPlan> {
   const fallback = buildFallbackPlan(brief, context);
-  try {
+  for (const model of ollamaModels()) {
+    try {
     const response = await fetch(`${process.env.OLLAMA_BASE_URL ?? "http://localhost:11434"}/api/chat`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
-        model: process.env.OLLAMA_MODEL ?? "gemma3:1b",
+        model,
         stream: false,
         format: "json",
         messages: [
@@ -216,7 +237,7 @@ async function buildMissionPlan(brief: MissionBrief, context: MissionContextSumm
         ],
       }),
     });
-    if (!response.ok) return fallback;
+    if (!response.ok) continue;
     const payload = (await response.json()) as { message?: { content?: string } };
     const parsed = JSON.parse(payload.message?.content ?? "{}") as Partial<MissionPlan>;
     if (
@@ -225,7 +246,7 @@ async function buildMissionPlan(brief: MissionBrief, context: MissionContextSumm
       !Array.isArray(parsed.keyRisks) ||
       !Array.isArray(parsed.dataUsed)
     ) {
-      return fallback;
+      continue;
     }
     return {
       summary: parsed.summary,
@@ -233,9 +254,11 @@ async function buildMissionPlan(brief: MissionBrief, context: MissionContextSumm
       keyRisks: parsed.keyRisks.map(String),
       dataUsed: parsed.dataUsed.map(String),
     };
-  } catch {
-    return fallback;
+    } catch {
+      continue;
+    }
   }
+  return fallback;
 }
 
 async function streamMissionPlan(
@@ -245,12 +268,13 @@ async function streamMissionPlan(
   onDraft: (draft: MissionDraftUpdate) => void,
 ): Promise<MissionPlan> {
   const fallback = buildFallbackPlan(brief, context);
-  try {
+  for (const model of ollamaModels()) {
+    try {
     const response = await fetch(`${process.env.OLLAMA_BASE_URL ?? "http://localhost:11434"}/api/chat`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
-        model: process.env.OLLAMA_MODEL ?? "gemma3:1b",
+        model,
         stream: true,
         format: "json",
         messages: [
@@ -266,7 +290,7 @@ async function streamMissionPlan(
         ],
       }),
     });
-    if (!response.ok || !response.body) return fallback;
+    if (!response.ok || !response.body) continue;
 
     const reader = response.body.getReader();
     const decoder = new TextDecoder();
@@ -300,7 +324,7 @@ async function streamMissionPlan(
       !Array.isArray(parsed.keyRisks) ||
       !Array.isArray(parsed.dataUsed)
     ) {
-      return fallback;
+      continue;
     }
     return {
       summary: parsed.summary,
@@ -308,9 +332,16 @@ async function streamMissionPlan(
       keyRisks: parsed.keyRisks.map(String),
       dataUsed: parsed.dataUsed.map(String),
     };
-  } catch {
-    return fallback;
+    } catch {
+      continue;
+    }
   }
+  return fallback;
+}
+
+function ollamaModels(): string[] {
+  const preferred = process.env.OLLAMA_MODEL ?? "gemma3:1b";
+  return Array.from(new Set([preferred, "gemma3:270m"]));
 }
 
 function statusFromModelContent(content: string): MissionPlanningStatus | null {
@@ -327,6 +358,64 @@ function statusFromModelContent(content: string): MissionPlanningStatus | null {
     return { stage: "model", label: "Gemma is drafting the mission summary", progress: 78 };
   }
   return null;
+}
+
+async function streamChatReply(
+  message: string,
+  brief: MissionBrief,
+  context: MissionContextSummary,
+  onStatus: (status: MissionPlanningStatus) => void,
+  onDraft: (draft: MissionDraftUpdate) => void,
+): Promise<string> {
+  for (const model of ollamaModels()) {
+    try {
+      const response = await fetch(`${process.env.OLLAMA_BASE_URL ?? "http://localhost:11434"}/api/chat`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          model,
+          stream: true,
+          messages: [
+            {
+              role: "system",
+              content:
+                "You are a concise mission-planning assistant. Answer the user's question directly. Use the mission brief and operational context when relevant. If the user asks a general factual question, answer it normally instead of forcing a mission-planning reply.",
+            },
+            {
+              role: "user",
+              content: JSON.stringify({ question: message, brief, context }),
+            },
+          ],
+        }),
+      });
+      if (!response.ok || !response.body) continue;
+
+      const reader = response.body.getReader();
+      const decoder = new TextDecoder();
+      let buffer = "";
+      let content = "";
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        buffer += decoder.decode(value, { stream: true });
+        const lines = buffer.split("\n");
+        buffer = lines.pop() ?? "";
+        for (const line of lines) {
+          if (!line.trim()) continue;
+          const chunk = JSON.parse(line) as { message?: { content?: string } };
+          content += chunk.message?.content ?? "";
+          onDraft({ content });
+        }
+      }
+      if (content.trim()) {
+        onStatus({ stage: "synthesis", label: "Finalizing answer", progress: 96 });
+        return content.trim();
+      }
+    } catch {
+      continue;
+    }
+  }
+  return "I could not reach a local model for that follow-up question.";
 }
 
 function buildFallbackPlan(brief: MissionBrief, context: MissionContextSummary): MissionPlan {

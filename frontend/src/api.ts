@@ -62,13 +62,14 @@ export const api = {
     message: string,
     brief: MissionBrief,
     context: MissionContextSummary,
+    mode: "plan" | "chat",
     onStatus: (status: MissionPlanningStatus) => void,
     onDraft: (draft: MissionDraftUpdate) => void,
   ) => {
     const res = await fetch("/api/chat/stream", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ message, brief, context }),
+      body: JSON.stringify({ message, brief, context, mode }),
     });
     if (!res.ok) throw new Error(`/api/chat/stream -> HTTP ${res.status}`);
     const reader = res.body?.getReader();

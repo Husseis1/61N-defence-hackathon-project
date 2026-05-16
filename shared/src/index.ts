@@ -300,6 +300,7 @@ export interface MissionChatRequest {
   message: string;
   brief: MissionBrief;
   context: MissionContextSummary;
+  mode?: "plan" | "chat";
 }
 
 export interface MissionChatResponse {

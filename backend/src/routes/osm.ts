@@ -156,7 +156,12 @@ export function registerOsmRoutes(app: Hono) {
       return c.json(fc);
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
-      sourceTracker.mark("osm-overpass", "unavailable", msg);
+      const existing = sourceTracker.get("osm-overpass");
+      sourceTracker.mark(
+        "osm-overpass",
+        existing?.status === "available" || existing?.status === "partial" ? "partial" : "unavailable",
+        msg,
+      );
       return c.json({ error: msg }, 502);
     }
   });

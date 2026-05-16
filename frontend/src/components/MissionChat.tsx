@@ -1,4 +1,5 @@
 import { FormEvent, useMemo, useState } from "react";
+import ReactMarkdown from "react-markdown";
 import { api, type MissionBrief, type MissionContextSummary, type MissionPlan, type MissionPlanningStatus } from "../api";
 import { REGION_PRESETS, useStore } from "../store";
 
@@ -121,7 +122,7 @@ export function MissionChat({ onClose }: { onClose: () => void }) {
     setPlanningStatus({ stage: "brief", label: "Reading your latest input", progress: 8 });
 
     try {
-      const response = await api.chatStream(next, brief, context, setPlanningStatus, (draft) => setDraftPlan(draft.content));
+      const response = await api.chatStream(next, brief, context, "chat", setPlanningStatus, (draft) => setDraftPlan(draft.content));
       setBrief(response.brief);
       if (response.plan) {
         setPlan(response.plan);
@@ -161,7 +162,7 @@ export function MissionChat({ onClose }: { onClose: () => void }) {
     setPlanningStatus({ stage: "brief", label: "Reading the starter brief", progress: 8 });
 
     try {
-      const response = await api.chatStream(starterMessage, brief, context, setPlanningStatus, (draft) => setDraftPlan(draft.content));
+      const response = await api.chatStream(starterMessage, brief, context, "plan", setPlanningStatus, (draft) => setDraftPlan(draft.content));
       setBrief(response.brief);
       if (response.plan) {
         setPlan(response.plan);
@@ -207,9 +208,13 @@ export function MissionChat({ onClose }: { onClose: () => void }) {
       <div className="messages">
         {messages.map((message, index) => (
           <div className="message-block" key={`${message.role}-${index}`}>
-            <p className={message.role}>
-              {message.content}
-            </p>
+            {message.role === "assistant" ? (
+              <div className="assistant markdown-message">
+                <ReactMarkdown>{message.content}</ReactMarkdown>
+              </div>
+            ) : (
+              <p className="user">{message.content}</p>
+            )}
             {planInserted && plan && message.role === "user" && messages.findIndex((item) => item.role === "user") === index && (
               <PlanSummary plan={plan} />
             )}
