@@ -38,6 +38,7 @@ export function MapView() {
   const setAnalysisMode = useStore((s) => s.setAnalysisMode);
 
   const [mcooZoomOk, setMcooZoomOk] = useState(true);
+  const [mapZoom, setMapZoom] = useState(REGION_PRESETS[region].zoom);
 
   // Refs for debounced viewport-based MCOO refetch.
   const mcooTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -96,7 +97,11 @@ export function MapView() {
     map.on("draw.update", handleDrawChange);
     map.on("draw.delete", handleDrawDelete);
 
-    map.on("zoom", () => setMcooZoomOk(map.getZoom() >= 7));
+    map.on("zoom", () => {
+      const zoom = map.getZoom();
+      setMcooZoomOk(zoom >= 7);
+      setMapZoom(zoom);
+    });
 
     // ── Viewport-based MCOO refetching ────────────────────────────
     function refreshMcoo() {
@@ -453,21 +458,23 @@ export function MapView() {
         id: "satellite-marker-halo",
         data: currentPositions,
         getPosition: (d) => [d.lon, d.lat] as [number, number],
-        getFillColor: withAlpha(SATELLITE_MARKER_COLOR, 45),
-        getRadius: 18,
-        radiusMinPixels: 14,
-        radiusMaxPixels: 20,
+        getFillColor: (d) => withAlpha(satelliteMarkerColor(d.satName), 45),
+        getRadius: satelliteHaloSize(mapZoom),
+        radiusUnits: "pixels",
+        radiusMinPixels: satelliteHaloSize(mapZoom),
+        radiusMaxPixels: satelliteHaloSize(mapZoom),
         pickable: false,
       }),
       new IconLayer({
         id: "satellite-current-pos",
         data: currentPositions,
         getPosition: (d) => [d.lon, d.lat] as [number, number],
-        getColor: SATELLITE_MARKER_COLOR,
+        getColor: (d) => satelliteMarkerColor(d.satName),
         getIcon: () => "satellite",
-        getSize: 24,
-        sizeMinPixels: 22,
-        sizeMaxPixels: 28,
+        getSize: satelliteIconSize(mapZoom),
+        sizeUnits: "pixels",
+        sizeMinPixels: satelliteIconSize(mapZoom),
+        sizeMaxPixels: satelliteIconSize(mapZoom),
         iconAtlas: SATELLITE_ICON_ATLAS,
         iconMapping: {
           satellite: { x: 0, y: 0, width: 64, height: 64, mask: true },
@@ -493,7 +500,7 @@ export function MapView() {
         pickable: false,
       }),
     ];
-  }, [layers.satellites, satelliteLayers.path, satelliteLayers.trajectory, satellite]);
+  }, [layers.satellites, satelliteLayers.path, satelliteLayers.trajectory, satellite, mapZoom]);
 
   const digiroadLayers = useMemo(() => {
     if (!(layers.digiroad && digiroad)) return [];
@@ -794,14 +801,13 @@ function landuseColor(p: any): [number, number, number, number] {
 
 function satTrackColor(name: string): [number, number, number, number] {
   const n = name.toUpperCase();
-  if (n.includes("COSMOS") || n.includes("LACROSSE")) return [255, 100, 100, 220]; // Military = red
-  if (n.includes("SENTINEL")) return [80, 200, 100, 220]; // Earth resources = green
-  if (n.includes("NOAA") || n.includes("METOP")) return [100, 180, 255, 220]; // Weather = blue
-  if (n.includes("ISS") || n.includes("STATION")) return [255, 200, 80, 220]; // ISS = gold
-  return [200, 180, 255, 200]; // Other = lavender
+  if (n.includes("COSMOS") || n.includes("LACROSSE")) return [190, 52, 52, 230]; // Military = red
+  if (n.includes("SENTINEL")) return [48, 132, 68, 230]; // Earth resources = green
+  if (n.includes("NOAA") || n.includes("METOP")) return [52, 112, 184, 230]; // Weather = blue
+  if (n.includes("ISS") || n.includes("STATION")) return [181, 128, 34, 230]; // ISS = gold
+  return [118, 88, 176, 220]; // Other = lavender
 }
 
-const SATELLITE_MARKER_COLOR: [number, number, number, number] = [118, 124, 136, 235];
 const VESSEL_MARKER_COLOR: [number, number, number, number] = [132, 74, 214, 235];
 const VESSEL_TRACK_MAX_AGE_MS = 12 * 60 * 1000;
 const VESSEL_TRACK_MAX_POINTS = 18;
@@ -872,6 +878,18 @@ interface SatelliteTrackSegment {
   satName: string;
   path: [number, number][];
   fade: number;
+}
+
+function satelliteMarkerColor(name: string): [number, number, number, number] {
+  return satTrackColor(name);
+}
+
+function satelliteIconSize(zoom: number): number {
+  return Math.round(Math.min(72, Math.max(28, 18 + zoom * 4)));
+}
+
+function satelliteHaloSize(zoom: number): number {
+  return Math.round(Math.min(42, Math.max(18, 10 + zoom * 2.5)));
 }
 
 interface VesselTrackSegment {
