@@ -48,6 +48,18 @@ export interface VisibleSatelliteLayers {
   trajectory: boolean;
 }
 
+export interface VisibleMaritimeLayers {
+  path: boolean;
+  trajectory: boolean;
+}
+
+export interface VisibleMapSources {
+  osmRoads: boolean;
+  analysisRoads: boolean;
+  osmBridges: boolean;
+  analysisBridges: boolean;
+}
+
 export type AnalysisMode = "preset" | "custom";
 
 interface AppState {
@@ -73,6 +85,10 @@ interface AppState {
   toggleLayer: (l: LayerId) => void;
   satelliteLayers: VisibleSatelliteLayers;
   toggleSatelliteLayer: (l: keyof VisibleSatelliteLayers) => void;
+  maritimeLayers: VisibleMaritimeLayers;
+  toggleMaritimeLayer: (l: keyof VisibleMaritimeLayers) => void;
+  mapSources: VisibleMapSources;
+  toggleMapSource: (s: keyof VisibleMapSources) => void;
 
   osm: Partial<Record<LayerId, OsmFeatureCollection>>;
   setOsm: (l: LayerId, fc: OsmFeatureCollection) => void;
@@ -122,26 +138,40 @@ export const useStore = create<AppState>((set) => ({
   triggerAnalysis: () => set((s) => ({ analysisVersion: s.analysisVersion + 1 })),
 
   layers: {
-    roads: true,
-    bridges: true,
-    infrastructure: true,
+    roads: false,
+    bridges: false,
+    infrastructure: false,
     landuse: false,
-    ais: true,
-    satellites: true,
-    population: true,
-    mcoo: true,
-    digiroad: true,
-    chokepoints: true,
+    ais: false,
+    satellites: false,
+    population: false,
+    mcoo: false,
+    digiroad: false,
+    chokepoints: false,
     terrain3d: false,
   },
   toggleLayer: (l) =>
     set((s) => ({ layers: { ...s.layers, [l]: !s.layers[l] } })),
   satelliteLayers: {
-    path: true,
+    path: false,
     trajectory: false,
   },
   toggleSatelliteLayer: (l) =>
     set((s) => ({ satelliteLayers: { ...s.satelliteLayers, [l]: !s.satelliteLayers[l] } })),
+  maritimeLayers: {
+    path: true,
+    trajectory: true,
+  },
+  toggleMaritimeLayer: (l) =>
+    set((s) => ({ maritimeLayers: { ...s.maritimeLayers, [l]: !s.maritimeLayers[l] } })),
+  mapSources: {
+    osmRoads: false,
+    analysisRoads: false,
+    osmBridges: false,
+    analysisBridges: false,
+  },
+  toggleMapSource: (source) =>
+    set((s) => ({ mapSources: { ...s.mapSources, [source]: !s.mapSources[source] } })),
 
   osm: {},
   setOsm: (l, fc) => set((s) => ({ osm: { ...s.osm, [l]: fc } })),
