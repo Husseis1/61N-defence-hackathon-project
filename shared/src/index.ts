@@ -297,6 +297,35 @@ export interface MissionPlan {
   dataUsed: string[];
 }
 
+export type ScenarioEntityKind = "friendly" | "civilian" | "support";
+export type ScenarioEntityStatus = "moving" | "holding" | "delayed" | "evacuating";
+
+export interface ScenarioWaypoint {
+  x: number;
+  y: number;
+}
+
+export interface ScenarioEntity {
+  id: string;
+  label: string;
+  kind: ScenarioEntityKind;
+  status: ScenarioEntityStatus;
+  path: ScenarioWaypoint[];
+}
+
+export interface ScenarioPlayback {
+  title: string;
+  durationSeconds: number;
+  entities: ScenarioEntity[];
+  notes: string[];
+}
+
+export interface ScenarioPlaybackRequest {
+  brief: MissionBrief;
+  context: MissionContextSummary;
+  plan: MissionPlan;
+}
+
 export interface MissionChatRequest {
   message: string;
   brief: MissionBrief;

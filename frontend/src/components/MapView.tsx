@@ -10,7 +10,7 @@ import "@mapbox/mapbox-gl-draw/dist/mapbox-gl-draw.css";
 import * as turf from "@turf/turf";
 import Supercluster from "supercluster";
 import type { Feature, FeatureCollection, Polygon } from "geojson";
-import type { AisTrackPoint, AisVessel, BBox, CellTower, ChokepointEdge, ChokepointNode, DigiroadBridge, DigiroadSegment, DigiroadTunnel, RailSegment, RailStation, McooCell, PopulatedPlace, SatellitePosition, RadioType } from "@ipb/shared";
+import type { AisTrackPoint, AisVessel, BBox, CellTower, ChokepointEdge, ChokepointNode, DigiroadBridge, DigiroadSegment, DigiroadTunnel, RailSegment, RailStation, McooCell, PopulatedPlace, SatellitePosition, RadioType, ScenarioEntity } from "@ipb/shared";
 import { useStore, REGION_PRESETS, towerKey } from "../store";
 import { api } from "../api";
 
@@ -72,10 +72,12 @@ export function MapView() {
   const setActiveBbox = useStore((s) => s.setActiveBbox);
   const setAnalysisMode = useStore((s) => s.setAnalysisMode);
   const mapViewMode = useStore((s) => s.mapViewMode);
+  const scenarioPlayback = useStore((s) => s.scenarioPlayback);
 
   const [mcooZoomOk, setMcooZoomOk] = useState(true);
   const [clusterZoom, setClusterZoom] = useState(8);
   const [mapZoom, setMapZoom] = useState(REGION_PRESETS[region].zoom);
+  const [playbackNow, setPlaybackNow] = useState(0);
 
   // Refs for debounced viewport-based MCOO refetch.
   const mcooTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -1058,14 +1060,79 @@ export function MapView() {
     return out;
   }, [layers.celltowers, celltowers, towerClusterIndex, clusterZoom, selectedTowerKeys, toggleTowerSelection, mapViewMode]);
 
+  useEffect(() => {
+    if (!scenarioPlayback) return;
+    const startedAt = performance.now();
+    let frame = 0;
+    const tick = (now: number) => {
+      setPlaybackNow(((now - startedAt) / 1000) % scenarioPlayback.durationSeconds);
+      frame = requestAnimationFrame(tick);
+    };
+    frame = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(frame);
+  }, [scenarioPlayback]);
+
+  const scenarioLayers = useMemo(() => {
+    if (!scenarioPlayback) return [];
+    const bbox = useStore.getState().activeBbox ?? REGION_PRESETS[region].bbox;
+    const entities = scenarioPlayback.entities.map((entity) => ({
+      entity,
+      path: entity.path.map((point) => normalizedPointToLngLat(point.x, point.y, bbox)),
+      position: scenarioEntityPosition(entity, bbox, playbackNow / scenarioPlayback.durationSeconds),
+    }));
+    return [
+      new PathLayer({
+        id: "scenario-routes",
+        data: entities,
+        getPath: (d) => d.path,
+        getColor: (d) => scenarioColor(d.entity.kind, 190),
+        getWidth: 4,
+        widthMinPixels: 2,
+        pickable: false,
+        jointRounded: true,
+        capRounded: true,
+      }),
+      new ScatterplotLayer({
+        id: "scenario-entities",
+        data: entities,
+        getPosition: (d) => d.position,
+        getFillColor: (d) => scenarioColor(d.entity.kind, 235),
+        getRadius: 9,
+        radiusMinPixels: 7,
+        radiusMaxPixels: 12,
+        stroked: true,
+        getLineColor: [255, 255, 255, 220],
+        lineWidthMinPixels: 1.5,
+        pickable: false,
+      }),
+      new TextLayer({
+        id: "scenario-labels",
+        data: entities,
+        getPosition: (d) => d.position,
+        getText: (d) => `${d.entity.label} - ${d.entity.status}`,
+        getColor: [240, 244, 250, 245],
+        getSize: 12,
+        sizeMinPixels: 11,
+        sizeMaxPixels: 13,
+        getPixelOffset: [14, 0],
+        getTextAnchor: "start",
+        getAlignmentBaseline: "center",
+        background: true,
+        getBackgroundColor: [11, 18, 32, 220],
+        backgroundPadding: [5, 3],
+        pickable: false,
+      }),
+    ];
+  }, [playbackNow, region, scenarioPlayback]);
+
   // Push all memoised layers to the overlay in render order.
   useEffect(() => {
     const overlay = overlayRef.current;
     if (!overlay) return;
     overlay.setProps({
-      layers: [...mcooLayer, ...popLayer, ...osmLayers, ...roadNetworkLayersMemo, ...celltowerLayers, ...aisLayer, ...satLayers],
+      layers: [...mcooLayer, ...popLayer, ...osmLayers, ...roadNetworkLayersMemo, ...celltowerLayers, ...aisLayer, ...satLayers, ...scenarioLayers],
     });
-  }, [mcooLayer, popLayer, osmLayers, roadNetworkLayersMemo, celltowerLayers, aisLayer, satLayers]);
+  }, [mcooLayer, popLayer, osmLayers, roadNetworkLayersMemo, celltowerLayers, aisLayer, satLayers, scenarioLayers]);
 
   return (
     <div className="map-container map-view-wrap">
@@ -1077,6 +1144,33 @@ export function MapView() {
       />
     </div>
   );
+}
+
+function normalizedPointToLngLat(x: number, y: number, bbox: BBox): [number, number] {
+  return [
+    bbox[0] + (bbox[2] - bbox[0]) * x,
+    bbox[1] + (bbox[3] - bbox[1]) * (1 - y),
+  ];
+}
+
+function scenarioEntityPosition(entity: ScenarioEntity, bbox: BBox, progress: number): [number, number] {
+  const path = entity.path.map((point) => normalizedPointToLngLat(point.x, point.y, bbox));
+  if (path.length === 1) return path[0];
+  if (entity.status === "holding") return path[0];
+  const clamped = entity.status === "delayed" ? Math.min(progress * 0.55, 1) : Math.min(progress, 1);
+  const scaled = clamped * (path.length - 1);
+  const index = Math.min(Math.floor(scaled), path.length - 2);
+  const local = scaled - index;
+  return [
+    path[index][0] + (path[index + 1][0] - path[index][0]) * local,
+    path[index][1] + (path[index + 1][1] - path[index][1]) * local,
+  ];
+}
+
+function scenarioColor(kind: ScenarioEntity["kind"], alpha: number): [number, number, number, number] {
+  if (kind === "civilian") return [255, 196, 87, alpha];
+  if (kind === "support") return [78, 201, 176, alpha];
+  return [96, 170, 255, alpha];
 }
 
 // --- MCOO resolution by zoom level ---

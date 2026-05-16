@@ -7,6 +7,8 @@ import type {
   MissionDraftUpdate,
   MissionPlan,
   MissionPlanningStatus,
+  ScenarioPlayback,
+  ScenarioPlaybackRequest,
 } from "@ipb/shared";
 
 const REQUIRED_FIELDS: (keyof MissionBrief)[] = [
@@ -32,6 +34,9 @@ const PLAN_SYSTEM_PROMPT =
 
 const CHAT_SYSTEM_PROMPT =
   "You are a concise mission-planning assistant. Answer the user's question directly. Use the mission brief and operational context when relevant. If the user asks a general factual question, answer it normally instead of forcing a mission-planning reply.";
+
+const PLAYBACK_SYSTEM_PROMPT =
+  "You create non-combat operational visualizations for mission briefings. Return concise JSON only with keys title, durationSeconds, entities, notes. entities must contain 2 to 6 items with id, label, kind, status, path. kind must be friendly, civilian, or support. status must be moving, holding, delayed, or evacuating. path must contain 2 to 5 normalized waypoints using x and y values from 0 to 1 inside the AO bounding box. Show movement, staging, support, and civilian routing only. Do not predict attacks, reactions, damage, destruction, casualties, or target effects.";
 
 export function registerChatRoutes(app: Hono) {
   app.post("/api/chat", async (c) => {
@@ -117,6 +122,12 @@ export function registerChatRoutes(app: Hono) {
         Connection: "keep-alive",
       },
     });
+  });
+
+  app.post("/api/chat/playback", async (c) => {
+    const payload = (await c.req.json()) as ScenarioPlaybackRequest;
+    const playback = await buildScenarioPlayback(payload);
+    return c.json(playback);
   });
 }
 
@@ -280,6 +291,108 @@ function parseMissionPlan(content: string): MissionPlan | null {
 function extractJsonPayload(content: string): string {
   const fenced = content.match(/```(?:json)?\s*([\s\S]*?)\s*```/i);
   return fenced?.[1] ?? content;
+}
+
+async function buildScenarioPlayback(payload: ScenarioPlaybackRequest): Promise<ScenarioPlayback> {
+  const fallback = buildFallbackPlayback(payload);
+  const content = await callConfidentialMind([
+    { role: "system", content: PLAYBACK_SYSTEM_PROMPT },
+    {
+      role: "user",
+      content: JSON.stringify({
+        brief: payload.brief,
+        context: {
+          regionName: payload.context.regionName,
+          regionDescription: payload.context.regionDescription,
+          chokepoints: payload.context.topChokepoints,
+          populationCenters: payload.context.populationCenters,
+          maritimeContacts: payload.context.maritimeContacts,
+          roadNetwork: payload.context.roadNetwork,
+        },
+        plan: payload.plan,
+      }),
+    },
+  ]);
+  return content ? parseScenarioPlayback(content) ?? fallback : fallback;
+}
+
+function parseScenarioPlayback(content: string): ScenarioPlayback | null {
+  try {
+    const parsed = JSON.parse(extractJsonPayload(content)) as Partial<ScenarioPlayback>;
+    if (
+      typeof parsed.title !== "string" ||
+      typeof parsed.durationSeconds !== "number" ||
+      !Array.isArray(parsed.entities) ||
+      !(Array.isArray(parsed.notes) || typeof parsed.notes === "string")
+    ) {
+      return null;
+    }
+
+    const entities = parsed.entities
+      .filter((entity): entity is ScenarioPlayback["entities"][number] =>
+        !!entity &&
+        typeof entity.id === "string" &&
+        typeof entity.label === "string" &&
+        ["friendly", "civilian", "support"].includes(entity.kind) &&
+        ["moving", "holding", "delayed", "evacuating"].includes(entity.status) &&
+        Array.isArray(entity.path) &&
+        entity.path.length >= 2 &&
+        entity.path.every((point) =>
+          typeof point?.x === "number" &&
+          typeof point?.y === "number" &&
+          point.x >= 0 &&
+          point.x <= 1 &&
+          point.y >= 0 &&
+          point.y <= 1,
+        ),
+      )
+      .slice(0, 6);
+
+    if (entities.length === 0) return null;
+    return {
+      title: parsed.title,
+      durationSeconds: clamp(parsed.durationSeconds, 20, 180),
+      entities,
+      notes: (Array.isArray(parsed.notes) ? parsed.notes : [parsed.notes]).map(String).slice(0, 5),
+    };
+  } catch {
+    return null;
+  }
+}
+
+function buildFallbackPlayback({ context }: ScenarioPlaybackRequest): ScenarioPlayback {
+  return {
+    title: `${context.regionName} scenario playback`,
+    durationSeconds: 60,
+    entities: [
+      {
+        id: "friendly-main",
+        label: "Main force",
+        kind: "friendly",
+        status: "moving",
+        path: [{ x: 0.15, y: 0.75 }, { x: 0.42, y: 0.58 }, { x: 0.68, y: 0.44 }],
+      },
+      {
+        id: "support-logistics",
+        label: "Support",
+        kind: "support",
+        status: "moving",
+        path: [{ x: 0.12, y: 0.82 }, { x: 0.34, y: 0.68 }, { x: 0.48, y: 0.62 }],
+      },
+      {
+        id: "civilian-flow",
+        label: "Civilian movement",
+        kind: "civilian",
+        status: "evacuating",
+        path: [{ x: 0.62, y: 0.46 }, { x: 0.74, y: 0.34 }, { x: 0.84, y: 0.22 }],
+      },
+    ],
+    notes: ["Playback shows non-combat movement and routing only."],
+  };
+}
+
+function clamp(value: number, min: number, max: number): number {
+  return Math.min(max, Math.max(min, value));
 }
 
 function statusFromModelContent(content: string): MissionPlanningStatus | null {

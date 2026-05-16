@@ -451,6 +451,33 @@ body,
   border-color: var(--accent);
 }
 
+.plan-actions {
+  display: flex;
+  justify-content: flex-end;
+}
+
+.plan-actions button {
+  min-width: 0;
+  border: 0;
+  border-radius: 4px;
+  background: var(--accent);
+  color: #fff;
+  padding: 8px 10px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.plan-actions button:disabled {
+  cursor: wait;
+  opacity: 0.65;
+}
+
+.playback-error {
+  margin: 0;
+  color: #ffb3ad;
+  font-size: 14px;
+}
+
 .plan-summary p {
   margin: 0;
   font-size: 15px;

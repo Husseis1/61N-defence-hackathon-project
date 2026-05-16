@@ -17,6 +17,7 @@ import type {
   MissionDraftUpdate,
   MissionPlanningStatus,
   MissionPlan,
+  ScenarioPlayback,
 } from "@ipb/shared";
 
 const BASE = (import.meta.env.VITE_API_BASE_URL ?? "").replace(/\/$/, "");
@@ -96,6 +97,15 @@ export const api = {
       }
     }
     throw new Error("Chat stream ended without a result");
+  },
+  playback: async (brief: MissionBrief, context: MissionContextSummary, plan: MissionPlan) => {
+    const res = await fetch("/api/chat/playback", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ brief, context, plan }),
+    });
+    if (!res.ok) throw new Error(`/api/chat/playback -> HTTP ${res.status}`);
+    return (await res.json()) as ScenarioPlayback;
   },
 };
 

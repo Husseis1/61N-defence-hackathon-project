@@ -45,6 +45,10 @@ export function MissionChat({ onClose }: { onClose: () => void }) {
   const [started, setStarted] = useState(false);
   const [planningStatus, setPlanningStatus] = useState<MissionPlanningStatus>();
   const [draftPlan, setDraftPlan] = useState("");
+  const [playbackPending, setPlaybackPending] = useState(false);
+  const [playbackError, setPlaybackError] = useState("");
+  const scenarioPlayback = useStore((s) => s.scenarioPlayback);
+  const setScenarioPlayback = useStore((s) => s.setScenarioPlayback);
   const context = useMemo<MissionContextSummary>(() => {
     const preset = REGION_PRESETS[region];
     return {
@@ -217,7 +221,24 @@ export function MissionChat({ onClose }: { onClose: () => void }) {
               <p className="user">{message.content}</p>
             )}
             {planInserted && plan && message.role === "user" && messages.findIndex((item) => item.role === "user") === index && (
-              <PlanSummary brief={brief} context={context} plan={plan} />
+              <PlanSummary
+                brief={brief}
+                context={context}
+                plan={plan}
+                playbackPending={playbackPending}
+                playbackReady={!!scenarioPlayback}
+                onBuildPlayback={async () => {
+                  setPlaybackPending(true);
+                  setPlaybackError("");
+                  try {
+                    setScenarioPlayback(await api.playback(brief, context, plan));
+                  } catch {
+                    setPlaybackError("Map playback could not be generated.");
+                  } finally {
+                    setPlaybackPending(false);
+                  }
+                }}
+              />
             )}
           </div>
         ))}
@@ -282,6 +303,8 @@ export function MissionChat({ onClose }: { onClose: () => void }) {
         </form>
       )}
 
+      {playbackError && <p className="playback-error">{playbackError}</p>}
+
     </section>
   );
 }
@@ -290,10 +313,16 @@ function PlanSummary({
   brief,
   context,
   plan,
+  playbackPending,
+  playbackReady,
+  onBuildPlayback,
 }: {
   brief: MissionBrief;
   context: MissionContextSummary;
   plan: MissionPlan;
+  playbackPending: boolean;
+  playbackReady: boolean;
+  onBuildPlayback: () => Promise<void>;
 }) {
   return (
     <div className="plan-summary">
@@ -311,6 +340,11 @@ function PlanSummary({
       <ul>
         {plan.keyRisks.map((item) => <li key={item}>{item}</li>)}
       </ul>
+      <div className="plan-actions">
+        <button type="button" disabled={playbackPending} onClick={() => void onBuildPlayback()}>
+          {playbackPending ? "Building playback..." : playbackReady ? "Refresh playback" : "Animate on map"}
+        </button>
+      </div>
     </div>
   );
 }
