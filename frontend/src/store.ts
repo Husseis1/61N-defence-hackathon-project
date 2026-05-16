@@ -23,31 +23,27 @@ export function towerKey(t: CellTower): string {
 }
 import type { Feature, Polygon } from "geojson";
 
+export type OsmLayerId = "roads" | "bridges" | "infrastructure" | "landuse";
+
 export type LayerId =
-  | "roads"
-  | "bridges"
   | "infrastructure"
   | "landuse"
   | "ais"
   | "satellites"
   | "population"
   | "mcoo"
-  | "digiroad"
-  | "chokepoints"
+  | "roadNetwork"
   | "celltowers"
   | "terrain3d";
 
 export interface VisibleLayers {
-  roads: boolean;
-  bridges: boolean;
   infrastructure: boolean;
   landuse: boolean;
   ais: boolean;
   satellites: boolean;
   population: boolean;
   mcoo: boolean;
-  digiroad: boolean;
-  chokepoints: boolean;
+  roadNetwork: boolean;
   celltowers: boolean;
   terrain3d: boolean;
 }
@@ -72,11 +68,13 @@ export interface VisibleFacilityLayers {
   power: boolean;
 }
 
-export interface VisibleMapSources {
-  osmRoads: boolean;
-  analysisRoads: boolean;
-  osmBridges: boolean;
-  analysisBridges: boolean;
+export interface VisibleRoadNetworkLayers {
+  roads: boolean;
+  bridges: boolean;
+  tunnels: boolean;
+  railways: boolean;
+  intersections: boolean;
+  criticalEdges: boolean;
 }
 
 export type AnalysisMode = "preset" | "custom";
@@ -108,11 +106,11 @@ interface AppState {
   toggleMaritimeLayer: (l: keyof VisibleMaritimeLayers) => void;
   facilityLayers: VisibleFacilityLayers;
   toggleFacilityLayer: (l: keyof VisibleFacilityLayers) => void;
-  mapSources: VisibleMapSources;
-  toggleMapSource: (s: keyof VisibleMapSources) => void;
+  roadNetworkLayers: VisibleRoadNetworkLayers;
+  toggleRoadNetworkLayer: (l: keyof VisibleRoadNetworkLayers) => void;
 
-  osm: Partial<Record<LayerId, OsmFeatureCollection>>;
-  setOsm: (l: LayerId, fc: OsmFeatureCollection) => void;
+  osm: Partial<Record<OsmLayerId, OsmFeatureCollection>>;
+  setOsm: (l: OsmLayerId, fc: OsmFeatureCollection) => void;
 
   weather: WeatherAnalysis | null;
   setWeather: (w: WeatherAnalysis | null) => void;
@@ -166,16 +164,13 @@ export const useStore = create<AppState>((set) => ({
   triggerAnalysis: () => set((s) => ({ analysisVersion: s.analysisVersion + 1 })),
 
   layers: {
-    roads: false,
-    bridges: false,
     infrastructure: false,
     landuse: false,
     ais: false,
     satellites: false,
     population: false,
     mcoo: false,
-    digiroad: false,
-    chokepoints: false,
+    roadNetwork: false,
     celltowers: false,
     terrain3d: false,
   },
@@ -204,14 +199,16 @@ export const useStore = create<AppState>((set) => ({
   },
   toggleFacilityLayer: (l) =>
     set((s) => ({ facilityLayers: { ...s.facilityLayers, [l]: !s.facilityLayers[l] } })),
-  mapSources: {
-    osmRoads: false,
-    analysisRoads: false,
-    osmBridges: false,
-    analysisBridges: false,
+  roadNetworkLayers: {
+    roads: false,
+    bridges: false,
+    tunnels: false,
+    railways: false,
+    intersections: false,
+    criticalEdges: false,
   },
-  toggleMapSource: (source) =>
-    set((s) => ({ mapSources: { ...s.mapSources, [source]: !s.mapSources[source] } })),
+  toggleRoadNetworkLayer: (l) =>
+    set((s) => ({ roadNetworkLayers: { ...s.roadNetworkLayers, [l]: !s.roadNetworkLayers[l] } })),
 
   osm: {},
   setOsm: (l, fc) => set((s) => ({ osm: { ...s.osm, [l]: fc } })),

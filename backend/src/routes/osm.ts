@@ -13,14 +13,14 @@ const OVERPASS_URL = "https://overpass-api.de/api/interpreter";
  */
 const QUERIES = {
   roads: (bbox: BBox) => `
-    [out:json][timeout:25];
+    [out:json][timeout:60];
     (
       way["highway"~"^(motorway|trunk|primary|secondary|tertiary|unclassified|residential)$"](${bbox[1]},${bbox[0]},${bbox[3]},${bbox[2]});
     );
     out geom;
   `,
   bridges: (bbox: BBox) => `
-    [out:json][timeout:25];
+    [out:json][timeout:60];
     (
       way["bridge"="yes"](${bbox[1]},${bbox[0]},${bbox[3]},${bbox[2]});
       node["bridge"="yes"](${bbox[1]},${bbox[0]},${bbox[3]},${bbox[2]});
@@ -28,7 +28,7 @@ const QUERIES = {
     out geom;
   `,
   infrastructure: (bbox: BBox) => `
-    [out:json][timeout:25];
+    [out:json][timeout:60];
     (
       node["amenity"~"^(hospital|clinic|fire_station|police|fuel)$"](${bbox[1]},${bbox[0]},${bbox[3]},${bbox[2]});
       node["power"~"^(plant|substation|tower|generator)$"](${bbox[1]},${bbox[0]},${bbox[3]},${bbox[2]});
@@ -40,7 +40,7 @@ const QUERIES = {
     out center;
   `,
   landuse: (bbox: BBox) => `
-    [out:json][timeout:25];
+    [out:json][timeout:60];
     (
       way["landuse"~"^(forest|residential|industrial|farmland|wetland|military)$"](${bbox[1]},${bbox[0]},${bbox[3]},${bbox[2]});
       way["natural"~"^(water|wood|wetland|bare_rock)$"](${bbox[1]},${bbox[0]},${bbox[3]},${bbox[2]});
@@ -110,7 +110,7 @@ async function fetchOverpass(query: string): Promise<OverpassResponse> {
           "User-Agent": "ipb-automation/0.1 (61N hackathon)",
         },
         body: `data=${encodeURIComponent(query)}`,
-        signal: AbortSignal.timeout(30_000),
+        signal: AbortSignal.timeout(90_000),
       });
       if (res.status === 429 || res.status === 502 || res.status === 504) {
         lastErr = new Error(`Overpass HTTP ${res.status}`);
