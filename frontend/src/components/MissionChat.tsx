@@ -135,7 +135,7 @@ export function MissionChat({ onClose }: { onClose: () => void }) {
         ...items,
         {
           role: "assistant",
-          content: "Mission chat is unavailable. Check that the backend is running and that Ollama is available if you want model-generated plans.",
+          content: "Mission chat is unavailable. Check that the backend is running and that ConfidentialMind is configured if you want model-generated plans.",
         },
       ]);
     } finally {
@@ -176,7 +176,7 @@ export function MissionChat({ onClose }: { onClose: () => void }) {
         ...items,
         {
           role: "assistant",
-          content: "Mission chat is unavailable. Check that the backend is running and that Ollama is available if you want model-generated plans.",
+          content: "Mission chat is unavailable. Check that the backend is running and that ConfidentialMind is configured if you want model-generated plans.",
         },
       ]);
     } finally {

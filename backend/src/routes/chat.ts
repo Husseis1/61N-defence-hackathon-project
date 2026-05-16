@@ -27,8 +27,6 @@ const FOLLOW_UPS: Record<keyof MissionBrief, string> = {
   support: "What support is available, such as ISR, fires, engineers, logistics, or evacuation?",
 };
 
-type ModelProvider = "gemini" | "ollama";
-
 const PLAN_SYSTEM_PROMPT =
   "You are a military mission-planning assistant. Use only the supplied mission brief and operational context. You must explicitly incorporate map and API context when it is relevant: roads, bridges, tunnels, restricted bridges, mobility classification, chokepoints, population centers, live maritime contacts, satellite passes, weather, and illumination. Return concise JSON with keys summary, recommendedApproach, keyRisks, dataUsed. recommendedApproach, keyRisks, and dataUsed must be arrays of short strings.";
 
@@ -223,53 +221,11 @@ function parseTemplateFields(message: string): MissionBrief {
 
 async function buildMissionPlan(brief: MissionBrief, context: MissionContextSummary): Promise<MissionPlan> {
   const fallback = buildFallbackPlan(brief, context);
-  if (activeModelProvider() === "gemini") {
-    const plan = await generateGeminiPlan(brief, context);
-    if (plan) return plan;
-  }
-  for (const model of ollamaModels()) {
-    try {
-    const response = await fetch(`${process.env.OLLAMA_BASE_URL ?? "http://localhost:11434"}/api/chat`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        model,
-        stream: false,
-        format: "json",
-        messages: [
-          {
-            role: "system",
-            content: PLAN_SYSTEM_PROMPT,
-          },
-          {
-            role: "user",
-            content: JSON.stringify({ brief, context }),
-          },
-        ],
-      }),
-    });
-    if (!response.ok) continue;
-    const payload = (await response.json()) as { message?: { content?: string } };
-    const parsed = JSON.parse(payload.message?.content ?? "{}") as Partial<MissionPlan>;
-    if (
-      typeof parsed.summary !== "string" ||
-      !Array.isArray(parsed.recommendedApproach) ||
-      !Array.isArray(parsed.keyRisks) ||
-      !Array.isArray(parsed.dataUsed)
-    ) {
-      continue;
-    }
-    return {
-      summary: parsed.summary,
-      recommendedApproach: parsed.recommendedApproach.map(String),
-      keyRisks: parsed.keyRisks.map(String),
-      dataUsed: parsed.dataUsed.map(String),
-    };
-    } catch {
-      continue;
-    }
-  }
-  return fallback;
+  const content = await callConfidentialMind([
+    { role: "system", content: PLAN_SYSTEM_PROMPT },
+    { role: "user", content: JSON.stringify({ brief, context }) },
+  ]);
+  return content ? parseMissionPlan(content) ?? fallback : fallback;
 }
 
 async function streamMissionPlan(
@@ -279,167 +235,29 @@ async function streamMissionPlan(
   onDraft: (draft: MissionDraftUpdate) => void,
 ): Promise<MissionPlan> {
   const fallback = buildFallbackPlan(brief, context);
-  if (activeModelProvider() === "gemini") {
-    const plan = await generateGeminiPlan(brief, context);
-    if (plan) {
-      onDraft({ content: JSON.stringify(plan) });
-      onStatus({ stage: "synthesis", label: "Finalizing recommendation", progress: 96 });
-      return plan;
-    }
-  }
-  for (const model of ollamaModels()) {
-    try {
-    const response = await fetch(`${process.env.OLLAMA_BASE_URL ?? "http://localhost:11434"}/api/chat`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        model,
-        stream: true,
-        format: "json",
-        messages: [
-          {
-            role: "system",
-            content: PLAN_SYSTEM_PROMPT,
-          },
-          {
-            role: "user",
-            content: JSON.stringify({ brief, context }),
-          },
-        ],
-      }),
-    });
-    if (!response.ok || !response.body) continue;
-
-    const reader = response.body.getReader();
-    const decoder = new TextDecoder();
-    let buffer = "";
-    let content = "";
-    let lastStage = "";
-
-    while (true) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      buffer += decoder.decode(value, { stream: true });
-      const lines = buffer.split("\n");
-      buffer = lines.pop() ?? "";
-      for (const line of lines) {
-        if (!line.trim()) continue;
-        const chunk = JSON.parse(line) as { message?: { content?: string } };
-        content += chunk.message?.content ?? "";
-        onDraft({ content });
-        const status = statusFromModelContent(content);
-        if (status && status.stage !== lastStage) {
-          lastStage = status.stage;
-          onStatus(status);
-        }
-      }
-    }
-
-    const parsed = JSON.parse(content || "{}") as Partial<MissionPlan>;
-    if (
-      typeof parsed.summary !== "string" ||
-      !Array.isArray(parsed.recommendedApproach) ||
-      !Array.isArray(parsed.keyRisks) ||
-      !Array.isArray(parsed.dataUsed)
-    ) {
-      continue;
-    }
-    return {
-      summary: parsed.summary,
-      recommendedApproach: parsed.recommendedApproach.map(String),
-      keyRisks: parsed.keyRisks.map(String),
-      dataUsed: parsed.dataUsed.map(String),
-    };
-    } catch {
-      continue;
-    }
-  }
-  return fallback;
-}
-
-function ollamaModels(): string[] {
-  const preferred = process.env.OLLAMA_MODEL ?? "gemma3:1b";
-  return Array.from(new Set([preferred, "gemma3:270m"]));
-}
-
-function activeModelProvider(): ModelProvider {
-  const configured = process.env.MODEL_PROVIDER;
-  if (configured === "gemini" || configured === "ollama") return configured;
-  return process.env.GEMINI_API_KEY ? "gemini" : "ollama";
-}
-
-function geminiModel(): string {
-  return process.env.GEMINI_MODEL ?? "gemini-2.5-flash";
-}
-
-async function generateGeminiPlan(
-  brief: MissionBrief,
-  context: MissionContextSummary,
-): Promise<MissionPlan | null> {
-  const text = await callGemini(
+  let lastStage = "";
+  const content = await streamConfidentialMind(
     [
-      PLAN_SYSTEM_PROMPT,
-      JSON.stringify({ brief, context }),
-    ].join("\n\n"),
-    {
-      responseMimeType: "application/json",
+      { role: "system", content: PLAN_SYSTEM_PROMPT },
+      { role: "user", content: JSON.stringify({ brief, context }) },
+    ],
+    (draft) => {
+      onDraft({ content: draft });
+      const status = statusFromModelContent(draft);
+      if (status && status.stage !== lastStage) {
+        lastStage = status.stage;
+        onStatus(status);
+      }
     },
   );
-  if (!text) return null;
-  return parseMissionPlan(text);
-}
-
-async function generateGeminiChatReply(
-  message: string,
-  brief: MissionBrief,
-  context: MissionContextSummary,
-): Promise<string | null> {
-  return callGemini(
-    [
-      CHAT_SYSTEM_PROMPT,
-      JSON.stringify({ question: message, brief, context }),
-    ].join("\n\n"),
-  );
-}
-
-async function callGemini(
-  prompt: string,
-  generationConfig?: Record<string, unknown>,
-): Promise<string | null> {
-  const apiKey = process.env.GEMINI_API_KEY;
-  if (!apiKey) return null;
-  try {
-    const response = await fetch(
-      `https://generativelanguage.googleapis.com/v1beta/models/${geminiModel()}:generateContent`,
-      {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          "x-goog-api-key": apiKey,
-        },
-        body: JSON.stringify({
-          contents: [{ parts: [{ text: prompt }] }],
-          ...(generationConfig ? { generationConfig } : {}),
-        }),
-      },
-    );
-    if (!response.ok) return null;
-    const payload = (await response.json()) as {
-      candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>;
-    };
-    const text = payload.candidates?.[0]?.content?.parts
-      ?.map((part) => part.text ?? "")
-      .join("")
-      .trim();
-    return text || null;
-  } catch {
-    return null;
-  }
+  const plan = content ? parseMissionPlan(content) : null;
+  if (plan) return plan;
+  return fallback;
 }
 
 function parseMissionPlan(content: string): MissionPlan | null {
   try {
-    const parsed = JSON.parse(content) as Partial<MissionPlan>;
+    const parsed = JSON.parse(extractJsonPayload(content)) as Partial<MissionPlan>;
     if (
       typeof parsed.summary !== "string" ||
       !Array.isArray(parsed.recommendedApproach) ||
@@ -457,6 +275,11 @@ function parseMissionPlan(content: string): MissionPlan | null {
   } catch {
     return null;
   }
+}
+
+function extractJsonPayload(content: string): string {
+  const fenced = content.match(/```(?:json)?\s*([\s\S]*?)\s*```/i);
+  return fenced?.[1] ?? content;
 }
 
 function statusFromModelContent(content: string): MissionPlanningStatus | null {
@@ -482,62 +305,125 @@ async function streamChatReply(
   onStatus: (status: MissionPlanningStatus) => void,
   onDraft: (draft: MissionDraftUpdate) => void,
 ): Promise<string> {
-  if (activeModelProvider() === "gemini") {
-    const reply = await generateGeminiChatReply(message, brief, context);
-    if (reply) {
-      onDraft({ content: reply });
-      onStatus({ stage: "synthesis", label: "Finalizing answer", progress: 96 });
-      return reply;
-    }
-  }
-  for (const model of ollamaModels()) {
-    try {
-      const response = await fetch(`${process.env.OLLAMA_BASE_URL ?? "http://localhost:11434"}/api/chat`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          model,
-          stream: true,
-          messages: [
-            {
-              role: "system",
-              content: CHAT_SYSTEM_PROMPT,
-            },
-            {
-              role: "user",
-              content: JSON.stringify({ question: message, brief, context }),
-            },
-          ],
-        }),
-      });
-      if (!response.ok || !response.body) continue;
-
-      const reader = response.body.getReader();
-      const decoder = new TextDecoder();
-      let buffer = "";
-      let content = "";
-      while (true) {
-        const { done, value } = await reader.read();
-        if (done) break;
-        buffer += decoder.decode(value, { stream: true });
-        const lines = buffer.split("\n");
-        buffer = lines.pop() ?? "";
-        for (const line of lines) {
-          if (!line.trim()) continue;
-          const chunk = JSON.parse(line) as { message?: { content?: string } };
-          content += chunk.message?.content ?? "";
-          onDraft({ content });
-        }
-      }
-      if (content.trim()) {
-        onStatus({ stage: "synthesis", label: "Finalizing answer", progress: 96 });
-        return content.trim();
-      }
-    } catch {
-      continue;
-    }
+  const content = await streamConfidentialMind(
+    [
+      { role: "system", content: CHAT_SYSTEM_PROMPT },
+      { role: "user", content: JSON.stringify({ question: message, brief, context }) },
+    ],
+    (draft) => onDraft({ content: draft }),
+  );
+  if (content) {
+    onStatus({ stage: "synthesis", label: "Finalizing answer", progress: 96 });
+    return content;
   }
   return buildFallbackChatReply(message, brief, context);
+}
+
+type ChatMessage = {
+  role: "system" | "user";
+  content: string;
+};
+
+type ChatCompletionResponse = {
+  choices?: Array<{
+    message?: { content?: string };
+  }>;
+};
+
+type ChatCompletionChunk = {
+  choices?: Array<{
+    delta?: { content?: string };
+  }>;
+};
+
+function confidentialMindConfig() {
+  const baseUrl = process.env.CONFIDENTIALMIND_BASE_URL ?? process.env.BASE_URL;
+  const apiKey = process.env.CONFIDENTIALMIND_API_KEY ?? process.env.API_KEY;
+  const model = process.env.CONFIDENTIALMIND_MODEL ?? process.env.MODEL_NAME;
+  if (!baseUrl || !apiKey || !model) return null;
+  return {
+    url: `${baseUrl.replace(/\/+$/, "")}/v1/chat/completions`,
+    apiKey,
+    model,
+  };
+}
+
+async function callConfidentialMind(messages: ChatMessage[]): Promise<string | null> {
+  const config = confidentialMindConfig();
+  if (!config) return null;
+  try {
+    const response = await fetch(config.url, {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${config.apiKey}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        model: config.model,
+        messages,
+        temperature: 0.2,
+        max_tokens: 1200,
+      }),
+    });
+    if (!response.ok) return null;
+    const payload = (await response.json()) as ChatCompletionResponse;
+    return payload.choices?.[0]?.message?.content?.trim() || null;
+  } catch {
+    return null;
+  }
+}
+
+async function streamConfidentialMind(
+  messages: ChatMessage[],
+  onDraft: (draft: string) => void,
+): Promise<string | null> {
+  const config = confidentialMindConfig();
+  if (!config) return null;
+  try {
+    const response = await fetch(config.url, {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${config.apiKey}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        model: config.model,
+        messages,
+        temperature: 0.2,
+        max_tokens: 1200,
+        stream: true,
+      }),
+    });
+    if (!response.ok || !response.body) return null;
+
+    const reader = response.body.getReader();
+    const decoder = new TextDecoder();
+    let buffer = "";
+    let content = "";
+
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+      const lines = buffer.split("\n");
+      buffer = lines.pop() ?? "";
+      for (const line of lines) {
+        const trimmed = line.trim();
+        if (!trimmed.startsWith("data:")) continue;
+        const data = trimmed.replace(/^data:\s*/, "");
+        if (!data || data === "[DONE]") continue;
+        const chunk = JSON.parse(data) as ChatCompletionChunk;
+        const next = chunk.choices?.[0]?.delta?.content ?? "";
+        if (!next) continue;
+        content += next;
+        onDraft(content);
+      }
+    }
+
+    return content.trim() || null;
+  } catch {
+    return null;
+  }
 }
 
 function buildFallbackPlan(brief: MissionBrief, context: MissionContextSummary): MissionPlan {

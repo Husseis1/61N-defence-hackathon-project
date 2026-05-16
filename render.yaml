@@ -8,16 +8,12 @@ services:
     envVars:
       - key: NODE_VERSION
         value: 22
-      - key: MODEL_PROVIDER
-        value: gemini
-      - key: GEMINI_API_KEY
+      - key: CONFIDENTIALMIND_BASE_URL
         sync: false
-      - key: GEMINI_MODEL
-        value: gemini-2.5-flash
-      - key: OLLAMA_BASE_URL
+      - key: CONFIDENTIALMIND_API_KEY
         sync: false
-      - key: OLLAMA_MODEL
-        value: gemma3:1b
+      - key: CONFIDENTIALMIND_MODEL
+        sync: false
       - key: API_KEY_MARITIME
         sync: false
       - key: API_KEY_MML
