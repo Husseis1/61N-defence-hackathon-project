@@ -261,3 +261,27 @@ body,
 .maplibregl-ctrl-attrib {
   font-size: 10px;
 }
+
+/* ── deck.gl tooltip ───────────────────────────────────── */
+.deck-tooltip {
+  background: rgba(11, 18, 32, 0.92) !important;
+  color: #e6edf7 !important;
+  border: 1px solid #1f2c4a !important;
+  border-radius: 6px !important;
+  padding: 0 !important;
+  font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif !important;
+  font-size: 12px !important;
+  pointer-events: none !important;
+  max-width: 260px !important;
+  box-shadow: 0 4px 16px rgba(0,0,0,0.4) !important;
+}
+.deck-tooltip-content {
+  padding: 8px 12px;
+  line-height: 1.6;
+}
+.deck-tooltip-title {
+  font-weight: 700;
+  font-size: 13px;
+  margin-bottom: 4px;
+  color: #4ea1ff;
+}

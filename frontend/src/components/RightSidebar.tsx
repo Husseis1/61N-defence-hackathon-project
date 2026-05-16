@@ -1,5 +1,5 @@
 import { useStore } from "../store";
-import type { ChokepointAnalysis, DataSourceStatus, DigiroadAnalysis, McooAnalysis, PopulationAnalysis, SatellitePass, WeatherImpactFlag } from "@ipb/shared";
+import type { CellTowerAnalysis, ChokepointAnalysis, DataSourceStatus, DigiroadAnalysis, McooAnalysis, PopulationAnalysis, SatellitePass, WeatherImpactFlag } from "@ipb/shared";
 
 export function RightSidebar() {
   const sources = useStore((s) => s.sources);
@@ -12,6 +12,7 @@ export function RightSidebar() {
       <McooPanel />
       <DigiroadPanel />
       <ChokepointPanel />
+      <CellTowerPanel />
       <PopulationPanel />
       <SatellitePanel />
       <SourcePanel sources={sources} />
@@ -474,6 +475,96 @@ function ChokepointPanel() {
       </div>
     </div>
   );
+}
+
+function CellTowerPanel() {
+  const celltowers = useStore((s) => s.celltowers);
+  if (!celltowers || celltowers.towers.length === 0) {
+    return null;
+  }
+  const { towers, totalCount, radioBreakdown, avgRangeM } = celltowers;
+  const radioEntries = Object.entries(radioBreakdown).sort((a, b) => b[1] - a[1]);
+
+  // Find operators
+  const operatorCounts = new Map<string, number>();
+  for (const t of towers) {
+    if (t.operator) operatorCounts.set(t.operator, (operatorCounts.get(t.operator) ?? 0) + 1);
+  }
+
+  return (
+    <div className="panel">
+      <h2>📡 Cell Towers</h2>
+      <div className="stat">
+        <span className="label">Total towers</span>
+        <span className="value">{totalCount}</span>
+      </div>
+      <div className="stat">
+        <span className="label">Avg coverage radius</span>
+        <span className="value">{(avgRangeM / 1000).toFixed(1)} km</span>
+      </div>
+      {radioEntries.length > 0 && (
+        <>
+          <div style={{ fontSize: 10, color: "var(--text-dim)", margin: "8px 0 4px" }}>
+            Radio type breakdown
+          </div>
+          <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginBottom: 6 }}>
+            {radioEntries.map(([radio, count]) => (
+              <span
+                key={radio}
+                style={{
+                  fontSize: 11,
+                  padding: "2px 8px",
+                  borderRadius: 10,
+                  background: radioTagColor(radio),
+                  color: "#fff",
+                  fontWeight: 600,
+                }}
+              >
+                {radio}: {count}
+              </span>
+            ))}
+          </div>
+        </>
+      )}
+      {operatorCounts.size > 0 && (
+        <>
+          <div style={{ fontSize: 10, color: "var(--text-dim)", margin: "8px 0 4px" }}>
+            Operators
+          </div>
+          {[...operatorCounts.entries()].sort((a, b) => b[1] - a[1]).map(([op, count]) => (
+            <div
+              key={op}
+              style={{
+                fontSize: 11,
+                padding: "2px 0",
+                display: "flex",
+                justifyContent: "space-between",
+              }}
+            >
+              <span>{op}</span>
+              <span style={{ color: "var(--accent)" }}>{count}</span>
+            </div>
+          ))}
+        </>
+      )}
+      <div style={{ fontSize: 10, color: "var(--accent)", marginTop: 8 }}>
+        ⚠ Cell tower coverage affects C2 communications planning & EW considerations
+      </div>
+      <div style={{ fontSize: 10, color: "var(--text-dim)", marginTop: 4 }}>
+        Source: {celltowers.source} · {new Date(celltowers.retrievedAt).toLocaleTimeString()}
+      </div>
+    </div>
+  );
+}
+
+function radioTagColor(radio: string): string {
+  switch (radio) {
+    case "LTE": return "#4ea1ff";
+    case "NR": return "#7c4dff";
+    case "UMTS": return "#ff9800";
+    case "GSM": return "#4caf50";
+    default: return "#607d8b";
+  }
 }
 
 function SourcePanel({ sources }: { sources: DataSourceStatus[] }) {

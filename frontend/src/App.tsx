@@ -18,6 +18,7 @@ export function App() {
   const setMcoo = useStore((s) => s.setMcoo);
   const setDigiroad = useStore((s) => s.setDigiroad);
   const setChokepoints = useStore((s) => s.setChokepoints);
+  const setCelltowers = useStore((s) => s.setCelltowers);
   const setSources = useStore((s) => s.setSources);
   const setLoading = useStore((s) => s.setLoading);
 
@@ -46,6 +47,7 @@ export function App() {
         api.mcoo(bbox).then(guard((m) => setMcoo(m))).catch(() => setMcoo(null)),
         api.digiroad(bbox).then(guard((d) => setDigiroad(d))).catch(() => setDigiroad(null)),
         api.chokepoints(bbox).then(guard((ch) => setChokepoints(ch))).catch(() => setChokepoints(null)),
+        api.celltowers(bbox).then(guard((ct) => setCelltowers(ct))).catch(() => setCelltowers(null)),
       ];
       await Promise.allSettled(tasks);
 
@@ -84,7 +86,7 @@ export function App() {
       window.clearInterval(aisInterval);
       window.clearInterval(statusInterval);
     };
-  }, [analysisVersion, activeBbox, setOsm, setWeather, setLight, setVessels, setSatellite, setPopulation, setMcoo, setDigiroad, setChokepoints, setSources, setLoading]);
+  }, [analysisVersion, activeBbox, setOsm, setWeather, setLight, setVessels, setSatellite, setPopulation, setMcoo, setDigiroad, setChokepoints, setCelltowers, setSources, setLoading]);
 
   return (
     <div className="app">
