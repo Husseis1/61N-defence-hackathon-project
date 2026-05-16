@@ -1080,29 +1080,60 @@ export function MapView() {
       path: entity.path.map((point) => normalizedPointToLngLat(point.x, point.y, bbox)),
       position: scenarioEntityPosition(entity, bbox, playbackNow / scenarioPlayback.durationSeconds),
     }));
+    const coordinationPoints = scenarioCoordinationPoints(entities);
     return [
       new PathLayer({
         id: "scenario-routes",
         data: entities,
         getPath: (d) => d.path,
-        getColor: (d) => scenarioColor(d.entity.kind, 190),
-        getWidth: 4,
-        widthMinPixels: 2,
+        getColor: (d) => scenarioPathColor(d.entity, 245),
+        getWidth: 6,
+        widthMinPixels: 4,
         pickable: false,
         jointRounded: true,
         capRounded: true,
       }),
-      new ScatterplotLayer({
-        id: "scenario-entities",
+      new IconLayer({
+        id: "scenario-entity-icons",
         data: entities,
         getPosition: (d) => d.position,
-        getFillColor: (d) => scenarioColor(d.entity.kind, 235),
-        getRadius: 9,
-        radiusMinPixels: 7,
-        radiusMaxPixels: 12,
-        stroked: true,
-        getLineColor: [255, 255, 255, 220],
-        lineWidthMinPixels: 1.5,
+        getIcon: (d) => scenarioIconName(d.entity),
+        getColor: (d) => scenarioIconColor(d.entity, 255),
+        getSize: 34,
+        sizeMinPixels: 30,
+        sizeMaxPixels: 40,
+        iconAtlas: SCENARIO_ICON_ATLAS,
+        iconMapping: SCENARIO_ICON_MAPPING,
+        pickable: false,
+      }),
+      new IconLayer({
+        id: "scenario-coordination-icons",
+        data: coordinationPoints,
+        getPosition: (d) => d.position,
+        getIcon: () => "unit",
+        getColor: (d) => d.type === "start" ? [38, 214, 120, 255] : [255, 120, 64, 255],
+        getSize: 28,
+        sizeMinPixels: 24,
+        sizeMaxPixels: 32,
+        iconAtlas: SCENARIO_ICON_ATLAS,
+        iconMapping: SCENARIO_ICON_MAPPING,
+        pickable: false,
+      }),
+      new TextLayer({
+        id: "scenario-coordination-labels",
+        data: coordinationPoints,
+        getPosition: (d) => d.position,
+        getText: (d) => d.type === "start" ? "Start coordination" : "Goal coordination",
+        getColor: [255, 255, 255, 255],
+        getSize: 12,
+        sizeMinPixels: 11,
+        sizeMaxPixels: 13,
+        getPixelOffset: [18, -18],
+        getTextAnchor: "start",
+        getAlignmentBaseline: "center",
+        background: true,
+        getBackgroundColor: [8, 12, 22, 242],
+        backgroundPadding: [5, 3],
         pickable: false,
       }),
       new TextLayer({
@@ -1110,15 +1141,15 @@ export function MapView() {
         data: entities,
         getPosition: (d) => d.position,
         getText: (d) => `${d.entity.label} - ${d.entity.status}`,
-        getColor: [240, 244, 250, 245],
-        getSize: 12,
-        sizeMinPixels: 11,
-        sizeMaxPixels: 13,
-        getPixelOffset: [14, 0],
+        getColor: [255, 255, 255, 255],
+        getSize: 13,
+        sizeMinPixels: 12,
+        sizeMaxPixels: 14,
+        getPixelOffset: [18, 0],
         getTextAnchor: "start",
         getAlignmentBaseline: "center",
         background: true,
-        getBackgroundColor: [11, 18, 32, 220],
+        getBackgroundColor: [8, 12, 22, 242],
         backgroundPadding: [5, 3],
         pickable: false,
       }),
@@ -1167,10 +1198,50 @@ function scenarioEntityPosition(entity: ScenarioEntity, bbox: BBox, progress: nu
   ];
 }
 
-function scenarioColor(kind: ScenarioEntity["kind"], alpha: number): [number, number, number, number] {
-  if (kind === "civilian") return [255, 196, 87, alpha];
-  if (kind === "support") return [78, 201, 176, alpha];
-  return [96, 170, 255, alpha];
+function scenarioIconName(entity: ScenarioEntity): keyof typeof SCENARIO_ICON_MAPPING {
+  const label = entity.label.toLowerCase();
+  if (/(ship|boat|vessel|ferry)/.test(label)) return "ship";
+  if (/(aircraft|airplane|plane|helicopter|airlift)/.test(label)) return "aircraft";
+  if (/(truck|vehicle|convoy|bus)/.test(label)) return "vehicle";
+  if (entity.kind === "civilian") return "civilian";
+  return "unit";
+}
+
+function scenarioCoordinationPoints(
+  entities: Array<{ path: [number, number][] }>,
+): Array<{ id: string; type: "start" | "goal"; position: [number, number] }> {
+  const points = new Map<string, { id: string; type: "start" | "goal"; position: [number, number] }>();
+  for (const entity of entities) {
+    const start = entity.path[0];
+    const goal = entity.path[entity.path.length - 1];
+    if (start) {
+      const key = `start-${start[0].toFixed(5)}-${start[1].toFixed(5)}`;
+      points.set(key, { id: key, type: "start", position: start });
+    }
+    if (goal) {
+      const key = `goal-${goal[0].toFixed(5)}-${goal[1].toFixed(5)}`;
+      points.set(key, { id: key, type: "goal", position: goal });
+    }
+  }
+  return [...points.values()];
+}
+
+function scenarioIconColor(entity: ScenarioEntity, alpha: number): [number, number, number, number] {
+  const icon = scenarioIconName(entity);
+  if (icon === "ship") return [180, 92, 255, alpha];
+  if (icon === "aircraft") return [24, 72, 170, alpha];
+  if (icon === "civilian") return [0, 0, 0, alpha];
+  if (entity.kind === "support") return [32, 232, 190, alpha];
+  return [66, 180, 255, alpha];
+}
+
+function scenarioPathColor(entity: ScenarioEntity, alpha: number): [number, number, number, number] {
+  const icon = scenarioIconName(entity);
+  if (icon === "ship") return [180, 92, 255, alpha];
+  if (icon === "aircraft") return [66, 180, 255, alpha];
+  if (icon === "civilian") return [66, 180, 255, alpha];
+  if (entity.kind === "support") return [32, 232, 190, alpha];
+  return [66, 180, 255, alpha];
 }
 
 // --- MCOO resolution by zoom level ---
@@ -1811,6 +1882,46 @@ const SHIP_ICON_ATLAS =
       </g>
     </svg>`,
   );
+
+const SCENARIO_ICON_ATLAS =
+  "data:image/svg+xml;utf8," +
+  encodeURIComponent(
+    `<svg xmlns="http://www.w3.org/2000/svg" width="320" height="64" viewBox="0 0 320 64">
+      <g fill="white" transform="translate(0,0)">
+        <path d="M32 5 47 21l-4 31c-.3 2.3-2.2 4-4.5 4h-13c-2.3 0-4.2-1.7-4.5-4l-4-31z"/>
+        <rect x="25" y="24" width="14" height="18" rx="3" fill="none" stroke="white" stroke-width="4"/>
+      </g>
+      <g fill="white" transform="translate(64,0)">
+        <rect x="30" y="8" width="4" height="48" rx="2"/>
+        <path d="M12 30l20-8v6l-16 6z"/>
+        <path d="M52 30l-20-8v6l16 6z"/>
+        <path d="M22 48l10-4v4l-8 4z"/>
+        <path d="M42 48l-10-4v4l8 4z"/>
+      </g>
+      <g fill="white" transform="translate(128,0)">
+        <rect x="12" y="22" width="34" height="20" rx="4"/>
+        <path d="M46 28h8l6 8v6H46z"/>
+        <circle cx="22" cy="46" r="6"/>
+        <circle cx="48" cy="46" r="6"/>
+      </g>
+      <g fill="white" transform="translate(192,0)">
+        <circle cx="32" cy="18" r="9"/>
+        <path d="M20 54c1-16 7-24 12-24s11 8 12 24z"/>
+      </g>
+      <g fill="white" transform="translate(256,0)">
+        <circle cx="32" cy="32" r="20" fill="none" stroke="white" stroke-width="4"/>
+        <circle cx="32" cy="32" r="8"/>
+      </g>
+    </svg>`,
+  );
+
+const SCENARIO_ICON_MAPPING = {
+  ship: { x: 0, y: 0, width: ICON_W, height: ICON_W, mask: true },
+  aircraft: { x: ICON_W, y: 0, width: ICON_W, height: ICON_W, mask: true },
+  vehicle: { x: ICON_W * 2, y: 0, width: ICON_W, height: ICON_W, mask: true },
+  civilian: { x: ICON_W * 3, y: 0, width: ICON_W, height: ICON_W, mask: true },
+  unit: { x: ICON_W * 4, y: 0, width: ICON_W, height: ICON_W, mask: true },
+};
 
 function withAlpha(
   [r, g, b]: [number, number, number, number],
