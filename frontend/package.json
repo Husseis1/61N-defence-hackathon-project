@@ -10,12 +10,16 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
+    "@deck.gl/aggregation-layers": "^9.0.36",
+    "@deck.gl/core": "^9.0.36",
+    "@deck.gl/layers": "^9.0.36",
+    "@deck.gl/mapbox": "^9.0.36",
     "@ipb/shared": "workspace:*",
-    "cesium": "^1.128.0",
-    "lucide-react": "^0.511.0",
+    "@mapbox/mapbox-gl-draw": "^1.5.1",
+    "@turf/turf": "^7.1.0",
+    "maplibre-gl": "^4.7.1",
     "react": "^18.3.1",
     "react-dom": "^18.3.1",
-    "vite-plugin-cesium": "^1.2.23",
     "zustand": "^5.0.1"
   },
   "devDependencies": {

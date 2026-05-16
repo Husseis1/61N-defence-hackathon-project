@@ -1,4 +1,3 @@
-import { SendHorizonal } from "lucide-react";
 import { FormEvent, useState } from "react";
 import { api, type MissionBrief, type MissionPlan } from "../api";
 import { useStore } from "../store";
@@ -74,7 +73,7 @@ export function MissionChat() {
           placeholder="Describe the mission..."
         />
         <button aria-label="Send message" disabled={pending}>
-          <SendHorizonal size={18} />
+          Send
         </button>
       </form>
 

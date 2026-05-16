@@ -1,8 +1,13 @@
 import type {
   AisVessel,
+  ChokepointAnalysis,
   DataSourceStatus,
+  DigiroadAnalysis,
   LightTableEntry,
+  McooAnalysis,
   OsmFeatureCollection,
+  PopulationAnalysis,
+  SatelliteAnalysis,
   WeatherAnalysis,
   BBox,
 } from "@ipb/shared";
@@ -38,6 +43,18 @@ export const api = {
     getJson<{ table: LightTableEntry[] }>(`/api/light?${bboxQ(bbox)}&days=${days}`),
   ais: (bbox: BBox) =>
     getJson<{ vessels: AisVessel[]; totalCached: number }>(`/api/ais/vessels?${bboxQ(bbox)}`),
+  satellite: (bbox: BBox, days = 3) =>
+    getJson<SatelliteAnalysis>(`/api/satellite/passes?${bboxQ(bbox)}&days=${days}&minEl=10`),
+  population: (bbox: BBox) =>
+    getJson<PopulationAnalysis>(`/api/population?${bboxQ(bbox)}`),
+  mcoo: (bbox: BBox, resolution?: number) =>
+    getJson<McooAnalysis>(
+      `/api/mcoo?${bboxQ(bbox)}${resolution ? `&resolution=${resolution}` : ""}`
+    ),
+  digiroad: (bbox: BBox) =>
+    getJson<DigiroadAnalysis>(`/api/digiroad?${bboxQ(bbox)}`),
+  chokepoints: (bbox: BBox) =>
+    getJson<ChokepointAnalysis>(`/api/chokepoints?${bboxQ(bbox)}`),
   chat: async (message: string, aoiId: string, brief: MissionBrief) => {
     const res = await fetch(`${CHAT_BASE}/api/chat`, {
       method: "POST",

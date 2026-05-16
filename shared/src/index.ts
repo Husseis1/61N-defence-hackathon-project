@@ -154,3 +154,170 @@ export interface LightTableEntry {
   moonPhase: number; // 0-1
   moonIllumination: number; // 0-1
 }
+
+// ---------- Satellite overpass ----------
+
+/** A single satellite pass over an observer/AO. */
+export interface SatellitePass {
+  satId: number;
+  satName: string;
+  /** Start of pass — ISO timestamp */
+  startUTC: string;
+  /** Max-elevation moment — ISO timestamp */
+  maxUTC: string;
+  /** End of pass — ISO timestamp */
+  endUTC: string;
+  /** Max elevation during this pass (degrees above horizon) */
+  maxElevation: number;
+  startAzimuth: number;
+  startAzCompass: string;
+  maxAzimuth: number;
+  maxAzCompass: string;
+  endAzimuth: number;
+  endAzCompass: string;
+  /** Duration in seconds */
+  duration: number;
+  /** Category label for display (e.g. "Military", "Earth Resources") */
+  category: string;
+}
+
+/** Ground-track position for map display. */
+export interface SatellitePosition {
+  satId: number;
+  satName: string;
+  lat: number;
+  lon: number;
+  alt: number;
+  timestamp: string;
+  phase: "past" | "current" | "future";
+}
+
+/** Full satellite analysis result from the backend. */
+export interface SatelliteAnalysis {
+  passes: SatellitePass[];
+  positions: SatellitePosition[];
+  observerLat: number;
+  observerLon: number;
+  retrievedAt: string;
+}
+
+// ---------- Population density ----------
+
+/** A populated place with population data (OSM + estimates). */
+export interface PopulatedPlace {
+  name: string;
+  lat: number;
+  lon: number;
+  population: number;
+  placeType: string;
+}
+
+/** Population density analysis for a bounding box. */
+export interface PopulationAnalysis {
+  places: PopulatedPlace[];
+  totalPopulation: number;
+  areaKm2: number;
+  avgDensityPerKm2: number;
+  worldpopTotal?: number;
+  demographics?: {
+    municipalities: { code: string; name: string; population: number; lat: number; lon: number }[];
+    ageGroups: Record<string, number>;
+    genderSplit: { male: number; female: number };
+  };
+  source: string;
+  retrievedAt: string;
+}
+
+// ---------- Digiroad (Finnish road network) ----------
+
+export interface DigiroadSegment {
+  id: string;
+  roadClass: number;
+  roadClassDesc: string;
+  speedLimit?: number;
+  surfaceType?: string;
+  geometry: [number, number][]; // [lon, lat][]
+}
+
+export interface DigiroadBridge {
+  id: string;
+  name?: string;
+  lat: number;
+  lon: number;
+  loadCapacity?: number; // tonnes
+  length?: number; // metres
+  width?: number; // metres
+  condition?: string;
+}
+
+export interface DigiroadAnalysis {
+  segments: DigiroadSegment[];
+  bridges: DigiroadBridge[];
+  totalRoadKm: number;
+  roadClassBreakdown: Record<string, number>;
+  source: string;
+  retrievedAt: string;
+}
+
+// ---------- MCOO / Mobility ----------
+
+export type MobilityClass = "go" | "slow-go" | "no-go";
+
+export interface McooCell {
+  center: [number, number]; // [lon, lat]
+  bounds: [number, number, number, number]; // [minLon, minLat, maxLon, maxLat]
+  classification: MobilityClass;
+  slope: number;
+  elevation: number;
+  landCover: string;
+  factors: string[];
+}
+
+export interface McooAnalysis {
+  grid: McooCell[];
+  resolution: number;
+  totalCells: number;
+  goCount: number;
+  slowGoCount: number;
+  noGoCount: number;
+  avgElevation: number;
+  maxSlope: number;
+  source: string;
+  retrievedAt: string;
+}
+
+// ---------- Chokepoint Detection ----------
+
+export interface ChokepointNode {
+  id: string;
+  lat: number;
+  lon: number;
+  centralityScore: number;
+  /** Normalized 0–1 (1 = most critical) */
+  normalizedScore: number;
+  connectedRoads: number;
+  roadNames: string[];
+}
+
+export interface ChokepointEdge {
+  id: string;
+  from: [number, number]; // [lon, lat]
+  to: [number, number];
+  path: [number, number][]; // full geometry
+  centralityScore: number;
+  normalizedScore: number;
+  roadName?: string;
+  roadClass?: string;
+}
+
+export interface ChokepointAnalysis {
+  nodes: ChokepointNode[];
+  edges: ChokepointEdge[];
+  graphStats: {
+    totalNodes: number;
+    totalEdges: number;
+    components: number;
+  };
+  source: string;
+  retrievedAt: string;
+}
