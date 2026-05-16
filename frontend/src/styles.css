@@ -455,6 +455,41 @@ body,
   opacity: 0.5;
 }
 
+.accordion {
+  margin-left: 20px;
+}
+
+.accordion-header {
+  background: none;
+  border: none;
+  color: var(--text-dim);
+  font-size: 11px;
+  cursor: pointer;
+  padding: 3px 0;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.accordion-header:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.accordion-arrow {
+  display: inline-block;
+  transition: transform 0.15s ease;
+  font-size: 10px;
+}
+
+.accordion-arrow.open {
+  transform: rotate(90deg);
+}
+
+.accordion-body {
+  margin-left: 14px;
+}
+
 .source-row {
   display: flex;
   justify-content: space-between;

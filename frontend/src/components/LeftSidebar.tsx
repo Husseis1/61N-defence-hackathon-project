@@ -1,3 +1,4 @@
+import { useState } from "react";
 import { useStore, REGION_PRESETS } from "../store";
 import type { LayerId } from "../store";
 import * as turf from "@turf/turf";
@@ -24,6 +25,8 @@ export function LeftSidebar() {
   const toggleSatelliteLayer = useStore((s) => s.toggleSatelliteLayer);
   const maritimeLayers = useStore((s) => s.maritimeLayers);
   const toggleMaritimeLayer = useStore((s) => s.toggleMaritimeLayer);
+  const facilityLayers = useStore((s) => s.facilityLayers);
+  const toggleFacilityLayer = useStore((s) => s.toggleFacilityLayer);
   const mapSources = useStore((s) => s.mapSources);
   const toggleMapSource = useStore((s) => s.toggleMapSource);
   const osm = useStore((s) => s.osm);
@@ -38,6 +41,10 @@ export function LeftSidebar() {
   const triggerAnalysis = useStore((s) => s.triggerAnalysis);
   const loading = useStore((s) => s.loading);
   const region = useStore((s) => s.region);
+
+  const [facilityOpen, setFacilityOpen] = useState(false);
+  const [maritimeOpen, setMaritimeOpen] = useState(false);
+  const [satelliteOpen, setSatelliteOpen] = useState(false);
 
   const groups = Array.from(new Set(LAYERS.map((l) => l.group)));
 
@@ -111,48 +118,107 @@ export function LeftSidebar() {
                   />
                   <span>{l.label}</span>
                 </label>
+                {l.id === "infrastructure" && (
+                  <div className="accordion">
+                    <button
+                      className="accordion-header"
+                      onClick={() => setFacilityOpen((o) => !o)}
+                      disabled={!layers.infrastructure}
+                    >
+                      <span className={`accordion-arrow ${facilityOpen ? "open" : ""}`}>&#9656;</span>
+                      <span>Sub-layers</span>
+                    </button>
+                    {facilityOpen && (
+                      <div className="accordion-body">
+                        {([
+                          ["hospitals", "🏥 Hospitals & clinics"],
+                          ["fuel", "⛽ Fuel stations"],
+                          ["police", "🚔 Police stations"],
+                          ["fire", "🚒 Fire stations"],
+                          ["airports", "✈️ Airports"],
+                          ["comms", "📡 Comms towers"],
+                          ["power", "⚡ Power & electricity"],
+                        ] as const).map(([key, label]) => (
+                          <label key={key} className="layer-toggle sublayer-toggle">
+                            <input
+                              type="checkbox"
+                              checked={facilityLayers[key]}
+                              onChange={() => toggleFacilityLayer(key)}
+                              disabled={!layers.infrastructure}
+                            />
+                            <span>{label}</span>
+                          </label>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                )}
                 {l.id === "satellites" && (
-                  <div className="layer-subtoggles">
-                    <label className="layer-toggle sublayer-toggle">
-                      <input
-                        type="checkbox"
-                        checked={satelliteLayers.path}
-                        onChange={() => toggleSatelliteLayer("path")}
-                        disabled={!layers.satellites}
-                      />
-                      <span>Path</span>
-                    </label>
-                    <label className="layer-toggle sublayer-toggle">
-                      <input
-                        type="checkbox"
-                        checked={satelliteLayers.trajectory}
-                        onChange={() => toggleSatelliteLayer("trajectory")}
-                        disabled={!layers.satellites}
-                      />
-                      <span>Projected trajectory</span>
-                    </label>
+                  <div className="accordion">
+                    <button
+                      className="accordion-header"
+                      onClick={() => setSatelliteOpen((o) => !o)}
+                      disabled={!layers.satellites}
+                    >
+                      <span className={`accordion-arrow ${satelliteOpen ? "open" : ""}`}>&#9656;</span>
+                      <span>Sub-layers</span>
+                    </button>
+                    {satelliteOpen && (
+                      <div className="accordion-body">
+                        <label className="layer-toggle sublayer-toggle">
+                          <input
+                            type="checkbox"
+                            checked={satelliteLayers.path}
+                            onChange={() => toggleSatelliteLayer("path")}
+                            disabled={!layers.satellites}
+                          />
+                          <span>🛤️ Orbital path</span>
+                        </label>
+                        <label className="layer-toggle sublayer-toggle">
+                          <input
+                            type="checkbox"
+                            checked={satelliteLayers.trajectory}
+                            onChange={() => toggleSatelliteLayer("trajectory")}
+                            disabled={!layers.satellites}
+                          />
+                          <span>📐 Projected trajectory</span>
+                        </label>
+                      </div>
+                    )}
                   </div>
                 )}
                 {l.id === "ais" && (
-                  <div className="layer-subtoggles">
-                    <label className="layer-toggle sublayer-toggle">
-                      <input
-                        type="checkbox"
-                        checked={maritimeLayers.path}
-                        onChange={() => toggleMaritimeLayer("path")}
-                        disabled={!layers.ais}
-                      />
-                      <span>Path</span>
-                    </label>
-                    <label className="layer-toggle sublayer-toggle">
-                      <input
-                        type="checkbox"
-                        checked={maritimeLayers.trajectory}
-                        onChange={() => toggleMaritimeLayer("trajectory")}
-                        disabled={!layers.ais}
-                      />
-                      <span>Projected trajectory</span>
-                    </label>
+                  <div className="accordion">
+                    <button
+                      className="accordion-header"
+                      onClick={() => setMaritimeOpen((o) => !o)}
+                      disabled={!layers.ais}
+                    >
+                      <span className={`accordion-arrow ${maritimeOpen ? "open" : ""}`}>&#9656;</span>
+                      <span>Sub-layers</span>
+                    </button>
+                    {maritimeOpen && (
+                      <div className="accordion-body">
+                        <label className="layer-toggle sublayer-toggle">
+                          <input
+                            type="checkbox"
+                            checked={maritimeLayers.path}
+                            onChange={() => toggleMaritimeLayer("path")}
+                            disabled={!layers.ais}
+                          />
+                          <span>🚢 Vessel path</span>
+                        </label>
+                        <label className="layer-toggle sublayer-toggle">
+                          <input
+                            type="checkbox"
+                            checked={maritimeLayers.trajectory}
+                            onChange={() => toggleMaritimeLayer("trajectory")}
+                            disabled={!layers.ais}
+                          />
+                          <span>📐 Projected trajectory</span>
+                        </label>
+                      </div>
+                    )}
                   </div>
                 )}
               </div>

@@ -62,6 +62,16 @@ export interface VisibleMaritimeLayers {
   trajectory: boolean;
 }
 
+export interface VisibleFacilityLayers {
+  hospitals: boolean;
+  fuel: boolean;
+  police: boolean;
+  fire: boolean;
+  airports: boolean;
+  comms: boolean;
+  power: boolean;
+}
+
 export interface VisibleMapSources {
   osmRoads: boolean;
   analysisRoads: boolean;
@@ -96,6 +106,8 @@ interface AppState {
   toggleSatelliteLayer: (l: keyof VisibleSatelliteLayers) => void;
   maritimeLayers: VisibleMaritimeLayers;
   toggleMaritimeLayer: (l: keyof VisibleMaritimeLayers) => void;
+  facilityLayers: VisibleFacilityLayers;
+  toggleFacilityLayer: (l: keyof VisibleFacilityLayers) => void;
   mapSources: VisibleMapSources;
   toggleMapSource: (s: keyof VisibleMapSources) => void;
 
@@ -181,6 +193,17 @@ export const useStore = create<AppState>((set) => ({
   },
   toggleMaritimeLayer: (l) =>
     set((s) => ({ maritimeLayers: { ...s.maritimeLayers, [l]: !s.maritimeLayers[l] } })),
+  facilityLayers: {
+    hospitals: false,
+    fuel: false,
+    police: false,
+    fire: false,
+    airports: false,
+    comms: false,
+    power: false,
+  },
+  toggleFacilityLayer: (l) =>
+    set((s) => ({ facilityLayers: { ...s.facilityLayers, [l]: !s.facilityLayers[l] } })),
   mapSources: {
     osmRoads: false,
     analysisRoads: false,

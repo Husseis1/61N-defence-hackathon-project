@@ -31,11 +31,13 @@ const QUERIES = {
     [out:json][timeout:25];
     (
       node["amenity"~"^(hospital|clinic|fire_station|police|fuel)$"](${bbox[1]},${bbox[0]},${bbox[3]},${bbox[2]});
-      node["power"~"^(plant|substation|tower)$"](${bbox[1]},${bbox[0]},${bbox[3]},${bbox[2]});
+      node["power"~"^(plant|substation|tower|generator)$"](${bbox[1]},${bbox[0]},${bbox[3]},${bbox[2]});
+      way["power"="plant"](${bbox[1]},${bbox[0]},${bbox[3]},${bbox[2]});
       node["aeroway"="aerodrome"](${bbox[1]},${bbox[0]},${bbox[3]},${bbox[2]});
+      way["aeroway"="aerodrome"](${bbox[1]},${bbox[0]},${bbox[3]},${bbox[2]});
       node["man_made"="communications_tower"](${bbox[1]},${bbox[0]},${bbox[3]},${bbox[2]});
     );
-    out geom;
+    out center;
   `,
   landuse: (bbox: BBox) => `
     [out:json][timeout:25];
@@ -52,6 +54,7 @@ type OverpassElement = {
   id: number;
   lat?: number;
   lon?: number;
+  center?: { lat: number; lon: number };
   geometry?: { lat: number; lon: number }[];
   tags?: Record<string, string>;
 };
@@ -79,6 +82,14 @@ function overpassToGeoJson(data: OverpassResponse): Feature<Geometry>[] {
         id: `way/${el.id}`,
         properties: { osm_id: el.id, osm_type: "way", ...(el.tags ?? {}) },
         geometry: { type: "LineString", coordinates: coords },
+      });
+    } else if (el.type === "way" && el.center) {
+      // `out center` returns centroid instead of full geometry — treat as Point.
+      features.push({
+        type: "Feature",
+        id: `way/${el.id}`,
+        properties: { osm_id: el.id, osm_type: "way", ...(el.tags ?? {}) },
+        geometry: { type: "Point", coordinates: [el.center.lon, el.center.lat] },
       });
     }
   }

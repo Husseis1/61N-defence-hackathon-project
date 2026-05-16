@@ -24,6 +24,7 @@ export function MapView() {
   const layers = useStore((s) => s.layers);
   const satelliteLayers = useStore((s) => s.satelliteLayers);
   const maritimeLayers = useStore((s) => s.maritimeLayers);
+  const facilityLayers = useStore((s) => s.facilityLayers);
   const mapSources = useStore((s) => s.mapSources);
   const osm = useStore((s) => s.osm);
   const vessels = useStore((s) => s.vessels);
@@ -316,30 +317,94 @@ export function MapView() {
       );
     }
     if (layers.infrastructure && osm.infrastructure) {
-      out.push(
-        new GeoJsonLayer({
-          id: "osm-infra",
-          data: osm.infrastructure as FeatureCollection,
-          pointRadiusMinPixels: 5,
-          getFillColor: (f: Feature) => infraColor(f.properties),
-          getLineColor: [255, 255, 255, 200],
-          stroked: true,
-          getLineWidth: 1,
-          pickable: true,
-        }),
-        new TextLayer({
-          id: "osm-infra-icons",
-          data: osm.infrastructure.features,
-          getPosition: (f: Feature) => featureLabelPosition(f),
-          getText: (f: Feature) => infrastructureEmoji(f.properties),
-          getSize: 18,
-          sizeMinPixels: 16,
-          sizeMaxPixels: 22,
-          getTextAnchor: "middle",
-          getAlignmentBaseline: "center",
-          pickable: true,
-        }),
+      // Filter features by facility sub-layer toggles
+      const facilityVisible = (f: Feature): boolean => {
+        const p = f.properties;
+        if (p?.amenity === "hospital" || p?.amenity === "clinic") return facilityLayers.hospitals;
+        if (p?.amenity === "fuel") return facilityLayers.fuel;
+        if (p?.amenity === "police") return facilityLayers.police;
+        if (p?.amenity === "fire_station") return facilityLayers.fire;
+        if (p?.aeroway === "aerodrome") return facilityLayers.airports;
+        if (p?.man_made === "communications_tower") return facilityLayers.comms;
+        if (p?.power) return facilityLayers.power;
+        return true;
+      };
+
+      const visibleFeatures = osm.infrastructure.features.filter(facilityVisible);
+
+      // Split infrastructure into non-power and power features
+      const nonPowerFeatures = visibleFeatures.filter(
+        (f: Feature) => !f.properties?.power,
       );
+      const powerFeatures = visibleFeatures.filter(
+        (f: Feature) => !!f.properties?.power,
+      );
+
+      // Non-power infrastructure (hospitals, police, airports, etc.)
+      if (nonPowerFeatures.length > 0) {
+        out.push(
+          new IconLayer({
+            id: "osm-infra-icons",
+            data: nonPowerFeatures,
+            getPosition: (f: Feature) => featureLabelPosition(f),
+            getIcon: (f: Feature) => infraIconName(f.properties),
+            getSize: 28,
+            sizeMinPixels: 22,
+            sizeMaxPixels: 36,
+            iconAtlas: FACILITY_ICON_ATLAS,
+            iconMapping: FACILITY_ICON_MAPPING,
+            getColor: (f: Feature) => infraColor(f.properties),
+            pickable: true,
+          }),
+        );
+      }
+
+      // Power plants & generators (not towers)
+      const powerPlantFeatures = powerFeatures.filter(
+        (f: Feature) => f.properties?.power !== "tower",
+      );
+      // Power towers — only show when zoomed in (dense at low zoom)
+      const powerTowerFeatures = powerFeatures.filter(
+        (f: Feature) => f.properties?.power === "tower",
+      );
+
+      if (powerPlantFeatures.length > 0) {
+        out.push(
+          new IconLayer({
+            id: "osm-power-icons",
+            data: powerPlantFeatures,
+            getPosition: (f: Feature) => featureLabelPosition(f),
+            getIcon: (f: Feature) => isPowerWind(f.properties) ? "wind" : "power",
+            getSize: 30,
+            sizeMinPixels: 24,
+            sizeMaxPixels: 38,
+            iconAtlas: FACILITY_ICON_ATLAS,
+            iconMapping: FACILITY_ICON_MAPPING,
+            getColor: (f: Feature) =>
+              isPowerWind(f.properties) ? [0, 160, 255, 255] as any : [255, 200, 0, 255] as any,
+            pickable: true,
+          }),
+        );
+      }
+
+      // Power towers — only rendered when zoomed in past ~5 km (clusterZoom >= 10)
+      if (powerTowerFeatures.length > 0 && clusterZoom >= 10) {
+        out.push(
+          new IconLayer({
+            id: "osm-pylon-icons",
+            data: powerTowerFeatures,
+            getPosition: (f: Feature) => featureLabelPosition(f),
+            getIcon: () => "pylon",
+            getSize: 20,
+            sizeMinPixels: 14,
+            sizeMaxPixels: 24,
+            iconAtlas: FACILITY_ICON_ATLAS,
+            iconMapping: FACILITY_ICON_MAPPING,
+            getColor: [255, 160, 0, 240],
+            pickable: true,
+          }),
+        );
+      }
     }
     return out;
   }, [
@@ -347,9 +412,11 @@ export function MapView() {
     layers.roads,
     layers.bridges,
     layers.infrastructure,
+    facilityLayers,
     mapSources.osmRoads,
     mapSources.osmBridges,
     osm,
+    clusterZoom,
   ]);
 
   const aisLayer = useMemo(() => {
@@ -858,6 +925,16 @@ function infrastructureEmoji(properties: Record<string, any> | null): string {
   return "📍";
 }
 
+function infraIconName(properties: Record<string, any> | null): string {
+  if (properties?.amenity === "hospital" || properties?.amenity === "clinic") return "hospital";
+  if (properties?.amenity === "fuel") return "fuel";
+  if (properties?.amenity === "police") return "police";
+  if (properties?.amenity === "fire_station") return "fire";
+  if (properties?.aeroway === "aerodrome") return "airport";
+  if (properties?.man_made === "communications_tower") return "comms";
+  return "facility";
+}
+
 function vesselIconColor(shipType?: number): [number, number, number, number] {
   void shipType;
   return VESSEL_MARKER_COLOR;
@@ -868,6 +945,9 @@ function mapTooltip({ object, layer }: any) {
 
   if (layer.id === "osm-infra" || layer.id === "osm-infra-icons") {
     return tooltip(buildFacilityTooltip(object.properties ?? {}));
+  }
+  if (layer.id === "osm-power" || layer.id === "osm-power-icons" || layer.id === "osm-pylon-icons") {
+    return tooltip(buildPowerPlantTooltip(object.properties ?? {}));
   }
   if (layer.id === "osm-bridges" || layer.id === "osm-bridge-icons") {
     return tooltip(buildOsmBridgeTooltip(object.properties ?? {}));
@@ -895,14 +975,84 @@ function buildFacilityTooltip(properties: Record<string, any>): string {
   const lines = [
     properties.name ?? properties["name:fi"] ?? type,
     `Type: ${type}`,
-    "Source: OpenStreetMap",
   ];
   if (properties.operator) lines.push(`Operator: ${properties.operator}`);
-  if (properties.emergency) lines.push(`Emergency: ${properties.emergency}`);
-  if (properties.power) lines.push(`Power: ${properties.power}`);
-  if (properties.aeroway) lines.push(`Aeroway: ${properties.aeroway}`);
-  if (properties.man_made) lines.push(`Feature: ${properties.man_made}`);
+  // Hospital / clinic details
+  if (properties.amenity === "hospital" || properties.amenity === "clinic") {
+    if (properties.beds) lines.push(`Beds: ${properties.beds}`);
+    if (properties.emergency) lines.push(`Emergency: ${properties.emergency}`);
+    if (properties.healthcare) lines.push(`Healthcare: ${properties.healthcare}`);
+    if (properties["healthcare:speciality"]) lines.push(`Speciality: ${properties["healthcare:speciality"]}`);
+  }
+  // Fuel station details
+  if (properties.amenity === "fuel") {
+    if (properties.brand) lines.push(`Brand: ${properties.brand}`);
+    if (properties.fuel) lines.push(`Fuel types: ${properties.fuel}`);
+    if (properties.opening_hours) lines.push(`Hours: ${properties.opening_hours}`);
+  }
+  // Police station details
+  if (properties.amenity === "police") {
+    if (properties.police) lines.push(`Type: ${properties.police}`);
+  }
+  // Fire station details
+  if (properties.amenity === "fire_station") {
+    if (properties.fire_station_type) lines.push(`Station type: ${properties.fire_station_type}`);
+  }
+  // Aerodrome details
+  if (properties.aeroway === "aerodrome") {
+    if (properties.icao) lines.push(`ICAO: ${properties.icao}`);
+    if (properties.iata) lines.push(`IATA: ${properties.iata}`);
+    if (properties.aerodrome_type) lines.push(`Aerodrome type: ${properties.aerodrome_type}`);
+    if (properties.ele) lines.push(`Elevation: ${properties.ele} m`);
+  }
+  // Communications tower details
+  if (properties.man_made === "communications_tower") {
+    if (properties.height) lines.push(`Height: ${properties.height} m`);
+    if (properties["tower:type"]) lines.push(`Tower type: ${properties["tower:type"]}`);
+    if (properties["communication:mobile_phone"]) lines.push(`Mobile: ${properties["communication:mobile_phone"]}`);
+  }
+  // General details
+  if (properties.phone) lines.push(`Phone: ${properties.phone}`);
+  if (properties.website) lines.push(`Web: ${properties.website}`);
+  if (properties["addr:street"]) {
+    const addr = [properties["addr:street"], properties["addr:housenumber"], properties["addr:city"]].filter(Boolean).join(" ");
+    lines.push(`Address: ${addr}`);
+  }
+  lines.push("Source: OpenStreetMap");
   return lines.join("\n");
+}
+
+function buildPowerPlantTooltip(properties: Record<string, any>): string {
+  const isWind = isPowerWind(properties);
+  const powerType = properties.power === "generator" ? "Generator"
+    : properties.power === "substation" ? "Substation"
+    : properties.power === "tower" ? "Power Tower"
+    : "Power Plant";
+  const energySrc = properties["plant:source"] ?? properties["generator:source"] ?? undefined;
+  const lines = [
+    properties.name ?? properties["name:fi"] ?? powerType,
+    `Type: ${powerType}`,
+  ];
+  if (energySrc) lines.push(`Energy source: ${energySrc}`);
+  if (isWind) lines.push("Category: Wind power");
+  if (properties["plant:output:electricity"]) lines.push(`Output: ${properties["plant:output:electricity"]}`);
+  if (properties["generator:output:electricity"]) lines.push(`Generator output: ${properties["generator:output:electricity"]}`);
+  if (properties.voltage) lines.push(`Voltage: ${properties.voltage} V`);
+  if (properties.frequency) lines.push(`Frequency: ${properties.frequency} Hz`);
+  if (properties.operator) lines.push(`Operator: ${properties.operator}`);
+  if (properties.start_date) lines.push(`Built: ${properties.start_date}`);
+  if (properties["addr:street"]) {
+    const addr = [properties["addr:street"], properties["addr:housenumber"], properties["addr:city"]].filter(Boolean).join(" ");
+    lines.push(`Address: ${addr}`);
+  }
+  lines.push("Source: OpenStreetMap");
+  return lines.join("\n");
+}
+
+function isPowerWind(properties: Record<string, any> | null): boolean {
+  if (!properties) return false;
+  const src = (properties["plant:source"] ?? properties["generator:source"] ?? "").toLowerCase();
+  return src.includes("wind");
 }
 
 function buildOsmBridgeTooltip(properties: Record<string, any>): string {
@@ -942,7 +1092,14 @@ function appendBridgeMeasurements(
 }
 
 function facilityType(properties: Record<string, any>): string {
-  return properties.amenity ?? properties.power ?? properties.aeroway ?? properties.man_made ?? "Facility";
+  if (properties.amenity === "hospital") return "Hospital";
+  if (properties.amenity === "clinic") return "Clinic";
+  if (properties.amenity === "fuel") return "Fuel Station";
+  if (properties.amenity === "police") return "Police Station";
+  if (properties.amenity === "fire_station") return "Fire Station";
+  if (properties.aeroway === "aerodrome") return "Airport / Aerodrome";
+  if (properties.man_made === "communications_tower") return "Communications Tower";
+  return properties.amenity ?? properties.aeroway ?? properties.man_made ?? "Facility";
 }
 
 function parseNumericTag(value: unknown): number | undefined {
@@ -987,8 +1144,9 @@ function roadWidth(p: any): number {
 
 function infraColor(p: any): [number, number, number, number] {
   if (p?.amenity === "hospital" || p?.amenity === "clinic") return [255, 90, 90, 230];
-  if (p?.amenity === "fuel") return [255, 184, 74, 230];
-  if (p?.amenity === "police" || p?.amenity === "fire_station") return [78, 161, 255, 230];
+  if (p?.amenity === "fuel") return [139, 90, 43, 240];
+  if (p?.amenity === "police") return [40, 100, 200, 240];
+  if (p?.amenity === "fire_station") return [255, 100, 30, 240];
   if (p?.power) return [220, 220, 80, 230];
   if (p?.aeroway === "aerodrome") return [180, 120, 255, 230];
   if (p?.man_made === "communications_tower") return [120, 220, 200, 230];
@@ -1035,6 +1193,101 @@ const CELLTOWER_ICON_ATLAS =
   encodeURIComponent(
     `<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64">\n      <g fill="white">\n        <rect x="29" y="20" width="6" height="30" rx="2"/>\n        <rect x="22" y="30" width="6" height="20" rx="2"/>\n        <rect x="36" y="30" width="6" height="20" rx="2"/>\n        <path d="M17 14a22 22 0 0 1 6 4" stroke="white" stroke-width="3" fill="none" stroke-linecap="round"/>\n        <path d="M13 10a28 28 0 0 1 8 5" stroke="white" stroke-width="2.5" fill="none" stroke-linecap="round"/>\n        <path d="M47 14a22 22 0 0 0-6 4" stroke="white" stroke-width="3" fill="none" stroke-linecap="round"/>\n        <path d="M51 10a28 28 0 0 0-8 5" stroke="white" stroke-width="2.5" fill="none" stroke-linecap="round"/>\n        <circle cx="32" cy="14" r="4"/>\n        <rect x="20" y="50" width="24" height="4" rx="2"/>\n      </g>\n    </svg>`,
   );
+
+// Facility icon sprite atlas: 10 icons in a 640×64 strip (each 64×64).
+// Order: hospital, fuel, police, fire, airport, comms, power, wind, pylon, facility
+const FACILITY_ICON_ATLAS =
+  "data:image/svg+xml;utf8," +
+  encodeURIComponent(
+    `<svg xmlns="http://www.w3.org/2000/svg" width="640" height="64" viewBox="0 0 640 64">
+      <!-- hospital: "H" in circle (0,0) -->
+      <g fill="white" transform="translate(0,0)">
+        <circle cx="32" cy="32" r="24" fill="none" stroke="white" stroke-width="4"/>
+        <rect x="20" y="18" width="5" height="28" rx="1"/>
+        <rect x="39" y="18" width="5" height="28" rx="1"/>
+        <rect x="25" y="29" width="14" height="5" rx="1"/>
+      </g>
+      <!-- fuel (64,0) -->
+      <g fill="white" transform="translate(64,0)">
+        <rect x="14" y="14" width="24" height="36" rx="3"/>
+        <rect x="40" y="22" width="8" height="20" rx="2"/>
+        <rect x="44" y="14" width="4" height="10" rx="1"/>
+        <rect x="20" y="20" width="12" height="10" rx="1" fill="none" stroke="white" stroke-width="2"/>
+      </g>
+      <!-- police: star badge (128,0) -->
+      <g fill="white" transform="translate(128,0)">
+        <polygon points="32,4 37,20 54,20 40,30 45,46 32,36 19,46 24,30 10,20 27,20"/>
+        <circle cx="32" cy="26" r="5" fill="none" stroke="white" stroke-width="2"/>
+      </g>
+      <!-- fire: flames (192,0) -->
+      <g fill="white" transform="translate(192,0)">
+        <path d="M32 4c0 0-6 8-8 14s-2 10 0 14c1.5 3 4 5 8 5s6.5-2 8-5c2-4 2-8 0-14S32 4 32 4z"/>
+        <path d="M32 16c0 0-3 4-4 8s0 6 1 8c.8 1.5 2 2.5 3 2.5s2.2-1 3-2.5c1-2 1-4 0-8s-3-8-3-8z"/>
+        <rect x="20" y="42" width="24" height="6" rx="3"/>
+        <rect x="16" y="48" width="32" height="6" rx="3"/>
+      </g>
+      <!-- airport (256,0) -->
+      <g fill="white" transform="translate(256,0)">
+        <rect x="30" y="8" width="4" height="48" rx="2"/>
+        <path d="M12 30l20-8v6l-16 6z"/>
+        <path d="M52 30l-20-8v6l16 6z"/>
+        <path d="M22 48l10-4v4l-8 4z"/>
+        <path d="M42 48l-10-4v4l8 4z"/>
+      </g>
+      <!-- comms tower (320,0) -->
+      <g fill="white" transform="translate(320,0)">
+        <rect x="29" y="20" width="6" height="30" rx="2"/>
+        <rect x="22" y="30" width="6" height="20" rx="2"/>
+        <rect x="36" y="30" width="6" height="20" rx="2"/>
+        <path d="M17 14a22 22 0 0 1 6 4" stroke="white" stroke-width="3" fill="none" stroke-linecap="round"/>
+        <path d="M47 14a22 22 0 0 0-6 4" stroke="white" stroke-width="3" fill="none" stroke-linecap="round"/>
+        <circle cx="32" cy="14" r="4"/>
+        <rect x="20" y="50" width="24" height="4" rx="2"/>
+      </g>
+      <!-- power plant/lightning (384,0) -->
+      <g fill="white" transform="translate(384,0)">
+        <path d="M36 6L20 34h10l-4 24 20-30H34z"/>
+      </g>
+      <!-- wind turbine (448,0) -->
+      <g fill="white" transform="translate(448,0)">
+        <rect x="30" y="28" width="4" height="28" rx="1"/>
+        <circle cx="32" cy="24" r="4"/>
+        <path d="M32 24l-4-20c0-2 8-2 8 0z"/>
+        <path d="M32 24l18 10c1 1.7-5 6-6.3 4.3z"/>
+        <path d="M32 24l-18 10c-1 1.7 5 6 6.3 4.3z"/>
+        <rect x="22" y="54" width="20" height="4" rx="2"/>
+      </g>
+      <!-- power pylon/tower (512,0) -->
+      <g fill="white" transform="translate(512,0)">
+        <path d="M26 56l6-30 6 30z" fill="none" stroke="white" stroke-width="3"/>
+        <path d="M18 26h28" stroke="white" stroke-width="3" stroke-linecap="round"/>
+        <path d="M22 18h20" stroke="white" stroke-width="2.5" stroke-linecap="round"/>
+        <path d="M10 26l12-8" stroke="white" stroke-width="2" stroke-linecap="round"/>
+        <path d="M54 26l-12-8" stroke="white" stroke-width="2" stroke-linecap="round"/>
+        <circle cx="32" cy="12" r="3"/>
+      </g>
+      <!-- generic facility (576,0) -->
+      <g fill="white" transform="translate(576,0)">
+        <circle cx="32" cy="22" r="10" fill="none" stroke="white" stroke-width="3"/>
+        <circle cx="32" cy="22" r="3"/>
+        <path d="M32 34l-8 22h16z"/>
+      </g>
+    </svg>`,
+  );
+
+const ICON_W = 64;
+const FACILITY_ICON_MAPPING: Record<string, { x: number; y: number; width: number; height: number; mask: boolean }> = {
+  hospital: { x: 0,        y: 0, width: ICON_W, height: ICON_W, mask: true },
+  fuel:     { x: ICON_W,   y: 0, width: ICON_W, height: ICON_W, mask: true },
+  police:   { x: ICON_W*2, y: 0, width: ICON_W, height: ICON_W, mask: true },
+  fire:     { x: ICON_W*3, y: 0, width: ICON_W, height: ICON_W, mask: true },
+  airport:  { x: ICON_W*4, y: 0, width: ICON_W, height: ICON_W, mask: true },
+  comms:    { x: ICON_W*5, y: 0, width: ICON_W, height: ICON_W, mask: true },
+  power:    { x: ICON_W*6, y: 0, width: ICON_W, height: ICON_W, mask: true },
+  wind:     { x: ICON_W*7, y: 0, width: ICON_W, height: ICON_W, mask: true },
+  pylon:    { x: ICON_W*8, y: 0, width: ICON_W, height: ICON_W, mask: true },
+  facility: { x: ICON_W*9, y: 0, width: ICON_W, height: ICON_W, mask: true },
+};
 
 const SATELLITE_ICON_ATLAS =
   "data:image/svg+xml;utf8," +
