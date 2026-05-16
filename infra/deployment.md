@@ -19,9 +19,12 @@ Required backend variables:
 - `API_KEY_MML`
 - `API_KEY_N2YO`
 - `API_KEY_OPENCELL`
+- `GEMINI_API_KEY`
 
 Optional backend variables:
 
+- `MODEL_PROVIDER` (`gemini` in production, `ollama` for local experiments)
+- `GEMINI_MODEL` (defaults to `gemini-2.5-flash`)
 - `OLLAMA_BASE_URL`
 - `OLLAMA_MODEL`
 
@@ -36,6 +39,11 @@ Optional backend variables:
 The Render build runs from the monorepo root, builds `frontend/`, then builds
 `backend/`. In production the backend serves `frontend/dist`, so the UI and API
 share one public domain and no frontend deployment is needed.
+
+The production blueprint uses Gemini by default so the free Render service does
+not need to download or host a local model. Gemini 2.5 Flash is selected via
+`GEMINI_MODEL`; set `MODEL_PROVIDER=ollama` only when you have a reachable
+Ollama server outside Render or are running locally.
 
 ## 3. Free-tier behavior
 
