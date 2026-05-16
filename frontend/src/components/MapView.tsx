@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import maplibregl, { Map as MlMap } from "maplibre-gl";
 import { MapboxOverlay } from "@deck.gl/mapbox";
-import { GeoJsonLayer, IconLayer, ScatterplotLayer, PathLayer, PolygonLayer } from "@deck.gl/layers";
+import { GeoJsonLayer, IconLayer, ScatterplotLayer, PathLayer, PolygonLayer, TextLayer } from "@deck.gl/layers";
 import { HeatmapLayer } from "@deck.gl/aggregation-layers";
 import MapboxDraw from "@mapbox/mapbox-gl-draw";
 import "@mapbox/mapbox-gl-draw/dist/mapbox-gl-draw.css";
@@ -292,10 +292,21 @@ export function MapView() {
     const currentPositions = Array.from(tracksBySat.values()).map((arr) => arr[0]);
     return [
       new PathLayer({
+        id: "satellite-track-glow",
+        data: paths,
+        getPath: (d) => d.path as [number, number][],
+        getColor: (d) => withAlpha(satTrackColor(d.satName), 70),
+        getWidth: 7,
+        widthMinPixels: 5,
+        pickable: false,
+        jointRounded: true,
+        capRounded: true,
+      }),
+      new PathLayer({
         id: "satellite-tracks",
         data: paths,
         getPath: (d) => d.path as [number, number][],
-        getColor: (d) => satTrackColor(d.satName),
+        getColor: (d) => withAlpha(satTrackColor(d.satName), 210),
         getWidth: 2,
         widthMinPixels: 2,
         pickable: true,
@@ -303,18 +314,47 @@ export function MapView() {
         capRounded: true,
       }),
       new ScatterplotLayer({
+        id: "satellite-marker-halo",
+        data: currentPositions,
+        getPosition: (d) => [d.lon, d.lat] as [number, number],
+        getFillColor: withAlpha(SATELLITE_MARKER_COLOR, 45),
+        getRadius: 18,
+        radiusMinPixels: 14,
+        radiusMaxPixels: 20,
+        pickable: false,
+      }),
+      new IconLayer({
         id: "satellite-current-pos",
         data: currentPositions,
         getPosition: (d) => [d.lon, d.lat] as [number, number],
-        getFillColor: (d) => satTrackColor(d.satName),
-        getRadius: 6,
-        radiusMinPixels: 5,
-        radiusMaxPixels: 8,
+        getColor: SATELLITE_MARKER_COLOR,
+        getIcon: () => "satellite",
+        getSize: 24,
+        sizeMinPixels: 22,
+        sizeMaxPixels: 28,
+        iconAtlas: SATELLITE_ICON_ATLAS,
+        iconMapping: {
+          satellite: { x: 0, y: 0, width: 64, height: 64, mask: true },
+        },
         pickable: true,
-        stroked: true,
-        getLineColor: [255, 255, 255, 200],
-        getLineWidth: 2,
-        lineWidthMinPixels: 1,
+      }),
+      new TextLayer({
+        id: "satellite-labels",
+        data: currentPositions,
+        getPosition: (d) => [d.lon, d.lat] as [number, number],
+        getText: (d) => shortSatelliteName(d.satName),
+        getColor: [230, 237, 247, 240],
+        getSize: 12,
+        sizeMinPixels: 11,
+        sizeMaxPixels: 13,
+        getPixelOffset: [18, 0],
+        getTextAnchor: "start",
+        getAlignmentBaseline: "center",
+        background: true,
+        getBackgroundColor: [11, 18, 32, 210],
+        backgroundPadding: [5, 3],
+        outlineWidth: 0,
+        pickable: false,
       }),
     ];
   }, [layers.satellites, satellite]);
@@ -490,6 +530,39 @@ function satTrackColor(name: string): [number, number, number, number] {
   if (n.includes("NOAA") || n.includes("METOP")) return [100, 180, 255, 220]; // Weather = blue
   if (n.includes("ISS") || n.includes("STATION")) return [255, 200, 80, 220]; // ISS = gold
   return [200, 180, 255, 200]; // Other = lavender
+}
+
+const SATELLITE_MARKER_COLOR: [number, number, number, number] = [118, 124, 136, 235];
+
+const SATELLITE_ICON_ATLAS =
+  "data:image/svg+xml;utf8," +
+  encodeURIComponent(
+    `<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64">
+      <g fill="white">
+        <rect x="24" y="22" width="16" height="20" rx="4"/>
+        <rect x="7" y="24" width="13" height="16" rx="2"/>
+        <rect x="44" y="24" width="13" height="16" rx="2"/>
+        <rect x="18" y="30" width="7" height="4" rx="2"/>
+        <rect x="39" y="30" width="7" height="4" rx="2"/>
+        <path d="M31 18h2v-7h-2z"/>
+        <circle cx="32" cy="9" r="3"/>
+        <path d="M28 43h8l5 10H23z"/>
+      </g>
+    </svg>`,
+  );
+
+function withAlpha(
+  [r, g, b]: [number, number, number, number],
+  alpha: number,
+): [number, number, number, number] {
+  return [r, g, b, alpha];
+}
+
+function shortSatelliteName(name: string): string {
+  return name
+    .replace(/\s*\([^)]*\)\s*/g, " ")
+    .replace(/^SPACE STATION$/i, "ISS")
+    .trim();
 }
 
 function mcooColor(c: string): [number, number, number, number] {
