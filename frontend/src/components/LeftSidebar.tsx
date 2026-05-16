@@ -8,6 +8,7 @@ const LAYERS: { id: LayerId; label: string; group: string }[] = [
   { id: "infrastructure", label: "Key facilities", group: "Infrastructure" },
   { id: "digiroad", label: "Digiroad (FI roads)", group: "Infrastructure" },
   { id: "chokepoints", label: "Chokepoints (centrality)", group: "Infrastructure" },
+  { id: "celltowers", label: "Cell towers", group: "Telecom" },
   { id: "landuse", label: "Land use / cover", group: "Terrain" },
   { id: "ais", label: "Maritime (AIS live)", group: "Maritime" },
   { id: "satellites", label: "Satellite overpasses", group: "Space" },

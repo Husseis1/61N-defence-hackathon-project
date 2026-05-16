@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, useCallback } from "react";
 import maplibregl, { Map as MlMap } from "maplibre-gl";
 import { MapboxOverlay } from "@deck.gl/mapbox";
 import { GeoJsonLayer, IconLayer, ScatterplotLayer, PathLayer, PolygonLayer, TextLayer } from "@deck.gl/layers";
@@ -6,9 +6,10 @@ import { HeatmapLayer } from "@deck.gl/aggregation-layers";
 import MapboxDraw from "@mapbox/mapbox-gl-draw";
 import "@mapbox/mapbox-gl-draw/dist/mapbox-gl-draw.css";
 import * as turf from "@turf/turf";
+import Supercluster from "supercluster";
 import type { Feature, FeatureCollection, Polygon } from "geojson";
-import type { AisTrackPoint, AisVessel, BBox, ChokepointEdge, ChokepointNode, DigiroadBridge, DigiroadSegment, McooCell, PopulatedPlace, SatellitePosition } from "@ipb/shared";
-import { useStore, REGION_PRESETS } from "../store";
+import type { AisTrackPoint, AisVessel, BBox, CellTower, ChokepointEdge, ChokepointNode, DigiroadBridge, DigiroadSegment, McooCell, PopulatedPlace, SatellitePosition, RadioType } from "@ipb/shared";
+import { useStore, REGION_PRESETS, towerKey } from "../store";
 import { api } from "../api";
 
 const STYLE_URL = "https://tiles.openfreemap.org/styles/liberty";
@@ -32,17 +33,25 @@ export function MapView() {
   const setMcoo = useStore((s) => s.setMcoo);
   const digiroad = useStore((s) => s.digiroad);
   const chokepoints = useStore((s) => s.chokepoints);
+  const celltowers = useStore((s) => s.celltowers);
+  const selectedTowerKeys = useStore((s) => s.selectedTowerKeys);
+  const toggleTowerSelection = useStore((s) => s.toggleTowerSelection);
+  const clearTowerSelection = useStore((s) => s.clearTowerSelection);
   const analysisMode = useStore((s) => s.analysisMode);
   const setCustomAoPolygon = useStore((s) => s.setCustomAoPolygon);
   const setActiveBbox = useStore((s) => s.setActiveBbox);
   const setAnalysisMode = useStore((s) => s.setAnalysisMode);
 
   const [mcooZoomOk, setMcooZoomOk] = useState(true);
+  const [clusterZoom, setClusterZoom] = useState(8);
   const [mapZoom, setMapZoom] = useState(REGION_PRESETS[region].zoom);
 
   // Refs for debounced viewport-based MCOO refetch.
   const mcooTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const mcooVersionRef = useRef(0);
+  const zoomRef = useRef(8);
+  /** Set to true by deck.gl layer onClick; consumed by map click handler to skip clear. */
+  const deckClickedRef = useRef(false);
 
   // Initialize the map once.
   useEffect(() => {
@@ -57,7 +66,43 @@ export function MapView() {
     map.addControl(new maplibregl.NavigationControl({ visualizePitch: true }), "top-right");
     map.addControl(new maplibregl.ScaleControl({ unit: "metric" }), "bottom-left");
 
-    const overlay = new MapboxOverlay({ interleaved: false, layers: [], getTooltip: mapTooltip });
+    const overlay = new MapboxOverlay({
+      interleaved: false,
+      layers: [],
+      getTooltip: ({ object, layer }: any) => {
+        if (!object || !layer) return null;
+        // Cluster tooltip
+        if (layer.id === "celltower-clusters") {
+          return {
+            html: `<div class="deck-tooltip-content">
+              <div class="deck-tooltip-title">📡 Tower Cluster</div>
+              <div><b>Towers:</b> ${object.count}</div>
+              <div><b>Dominant:</b> ${object.dominantRadio}</div>
+              <div style="color:#93a4c1;font-size:10px;margin-top:4px">Click to zoom in</div>
+            </div>`,
+            style: {},
+          };
+        }
+        // Individual tower tooltip (only when zoomed in)
+        if (layer.id === "celltower-icons") {
+          if (zoomRef.current < 10) return null;
+          const t = object as CellTower;
+          return {
+            html: `<div class="deck-tooltip-content">
+              <div class="deck-tooltip-title">📡 Cell Tower</div>
+              <div><b>Radio:</b> ${t.radio}</div>
+              <div><b>Range:</b> ${(t.range / 1000).toFixed(1)} km</div>
+              ${t.operator ? `<div><b>Operator:</b> ${t.operator}</div>` : ""}
+              ${t.averageSignalStrength != null ? `<div><b>Signal:</b> ${t.averageSignalStrength} dBm</div>` : ""}
+              <div><b>Samples:</b> ${t.samples}</div>
+              <div style="color:#93a4c1;font-size:10px;margin-top:4px">MCC:${t.mcc} MNC:${t.mnc} LAC:${t.lac}</div>
+            </div>`,
+            style: {},
+          };
+        }
+        return mapTooltip({ object, layer });
+      },
+    });
     map.addControl(overlay as unknown as maplibregl.IControl);
 
     // ── Drawing tool ──────────────────────────────────────────────
@@ -97,10 +142,22 @@ export function MapView() {
     map.on("draw.update", handleDrawChange);
     map.on("draw.delete", handleDrawDelete);
 
+    // Clear cell tower selection when clicking empty map area
+    map.on("click", () => {
+      // If a deck.gl layer handled this click, skip clearing.
+      if (deckClickedRef.current) {
+        deckClickedRef.current = false;
+        return;
+      }
+      useStore.getState().clearTowerSelection();
+    });
+
     map.on("zoom", () => {
-      const zoom = map.getZoom();
-      setMcooZoomOk(zoom >= 7);
-      setMapZoom(zoom);
+      const z = map.getZoom();
+      setMcooZoomOk(z >= 7);
+      zoomRef.current = z;
+      setClusterZoom(Math.floor(z));
+      setMapZoom(z);
     });
 
     // ── Viewport-based MCOO refetching ────────────────────────────
@@ -596,15 +653,163 @@ export function MapView() {
     return out;
   }, [layers.chokepoints, chokepoints]);
 
+  // ── Supercluster index for cell towers ──────────────────────────
+  const towerClusterIndex = useMemo(() => {
+    if (!celltowers?.towers.length) return null;
+    const index = new Supercluster<{ key: string; radio: RadioType; tower: CellTower }>({
+      radius: 60,
+      maxZoom: 12,
+    });
+    const features = celltowers.towers.map((t) => ({
+      type: "Feature" as const,
+      geometry: { type: "Point" as const, coordinates: [t.lon, t.lat] },
+      properties: { key: towerKey(t), radio: t.radio, tower: t },
+    }));
+    index.load(features);
+    return index;
+  }, [celltowers]);
+
+  const celltowerLayers = useMemo(() => {
+    if (!(layers.celltowers && towerClusterIndex && celltowers?.towers.length)) return [];
+
+    // Get clusters for current zoom
+    const raw = towerClusterIndex.getClusters([-180, -90, 180, 90], clusterZoom);
+
+    const clusters: Array<{
+      lon: number;
+      lat: number;
+      count: number;
+      clusterId: number;
+      dominantRadio: RadioType;
+    }> = [];
+    const singles: CellTower[] = [];
+
+    for (const f of raw) {
+      const [lon, lat] = f.geometry.coordinates;
+      const props = f.properties as any;
+      if (props.cluster) {
+        // Compute dominant radio type from leaves
+        const leaves = towerClusterIndex.getLeaves(props.cluster_id, Infinity);
+        const radioCount: Partial<Record<RadioType, number>> = {};
+        for (const leaf of leaves) {
+          const r = (leaf.properties as any).radio as RadioType;
+          radioCount[r] = (radioCount[r] ?? 0) + 1;
+        }
+        let dominantRadio: RadioType = "LTE";
+        let maxCount = 0;
+        for (const [r, c] of Object.entries(radioCount)) {
+          if (c! > maxCount) { maxCount = c!; dominantRadio = r as RadioType; }
+        }
+        clusters.push({ lon, lat, count: props.point_count, clusterId: props.cluster_id, dominantRadio });
+      } else {
+        singles.push(props.tower as CellTower);
+      }
+    }
+
+    const out: any[] = [];
+
+    // Coverage circles — only for selected towers
+    const selectedTowers = singles.filter((t) => selectedTowerKeys.has(towerKey(t)));
+    if (selectedTowers.length > 0) {
+      out.push(
+        new ScatterplotLayer({
+          id: "celltower-coverage",
+          data: selectedTowers,
+          getPosition: (d: CellTower) => [d.lon, d.lat] as [number, number],
+          getRadius: (d: CellTower) => d.range,
+          radiusUnits: "meters" as const,
+          filled: true,
+          getFillColor: [140, 140, 140, 50],
+          stroked: true,
+          getLineColor: [255, 165, 0, 120],
+          lineWidthMinPixels: 1,
+          lineWidthMaxPixels: 2,
+          pickable: false,
+        }),
+      );
+    }
+
+    // Cluster circles + count labels
+    if (clusters.length > 0) {
+      out.push(
+        new ScatterplotLayer({
+          id: "celltower-clusters",
+          data: clusters,
+          getPosition: (d) => [d.lon, d.lat] as [number, number],
+          getFillColor: (d) => RADIO_CLUSTER_COLOR[d.dominantRadio] ?? [140, 140, 140, 200],
+          getRadius: (d) => 14 + Math.sqrt(d.count) * 4,
+          radiusMinPixels: 16,
+          radiusMaxPixels: 50,
+          stroked: true,
+          getLineColor: [255, 255, 255, 200],
+          getLineWidth: 2,
+          lineWidthMinPixels: 1.5,
+          pickable: true,
+          onClick: ({ object }: any) => {
+            if (!object || !mapRef.current) return;
+            deckClickedRef.current = true;
+            const expZoom = towerClusterIndex.getClusterExpansionZoom(object.clusterId);
+            mapRef.current.flyTo({ center: [object.lon, object.lat], zoom: expZoom, essential: true });
+          },
+        }),
+      );
+      out.push(
+        new TextLayer({
+          id: "celltower-cluster-labels",
+          data: clusters,
+          getPosition: (d) => [d.lon, d.lat] as [number, number],
+          getText: (d) => String(d.count),
+          getSize: 13,
+          getColor: [255, 255, 255, 255],
+          fontWeight: "bold",
+          getTextAnchor: "middle",
+          getAlignmentBaseline: "center",
+          pickable: false,
+          fontFamily: "system-ui, sans-serif",
+        }),
+      );
+    }
+
+    // Individual tower icons
+    if (singles.length > 0) {
+      out.push(
+        new IconLayer({
+          id: "celltower-icons",
+          data: singles,
+          getPosition: (d: CellTower) => [d.lon, d.lat] as [number, number],
+          getIcon: () => "tower",
+          getSize: 24,
+          sizeMinPixels: 18,
+          sizeMaxPixels: 32,
+          iconAtlas: CELLTOWER_ICON_ATLAS,
+          iconMapping: { tower: { x: 0, y: 0, width: 64, height: 64, mask: true } },
+          getColor: (d: CellTower) =>
+            selectedTowerKeys.has(towerKey(d))
+              ? [255, 165, 0, 255]   // orange when selected
+              : [30, 140, 160, 240], // dark teal default
+          updateTriggers: { getColor: [selectedTowerKeys] },
+          pickable: true,
+          onClick: ({ object }: any) => {
+            if (object) {
+              deckClickedRef.current = true;
+              toggleTowerSelection(towerKey(object as CellTower));
+            }
+          },
+        }),
+      );
+    }
+
+    return out;
+  }, [layers.celltowers, celltowers, towerClusterIndex, clusterZoom, selectedTowerKeys, toggleTowerSelection]);
+
   // Push all memoised layers to the overlay in render order.
   useEffect(() => {
     const overlay = overlayRef.current;
     if (!overlay) return;
     overlay.setProps({
-      layers: [...mcooLayer, ...popLayer, ...osmLayers, ...digiroadLayers, ...chokepointLayers, ...aisLayer, ...satLayers],
-      getTooltip: mapTooltip,
+      layers: [...mcooLayer, ...popLayer, ...osmLayers, ...digiroadLayers, ...chokepointLayers, ...celltowerLayers, ...aisLayer, ...satLayers],
     });
-  }, [mcooLayer, popLayer, osmLayers, digiroadLayers, chokepointLayers, aisLayer, satLayers]);
+  }, [mcooLayer, popLayer, osmLayers, digiroadLayers, chokepointLayers, celltowerLayers, aisLayer, satLayers]);
 
   return <div ref={containerRef} className="map-container" style={{ width: "100%", height: "100%" }} />;
 }
@@ -814,6 +1019,22 @@ const VESSEL_TRACK_MAX_AGE_MS = 12 * 60 * 1000;
 const VESSEL_TRACK_MAX_POINTS = 18;
 const VESSEL_PROJECTION_MINUTES = 5;
 const VESSEL_PROJECTION_STEPS = 9;
+
+/** Cluster fill color by dominant radio type. */
+const RADIO_CLUSTER_COLOR: Record<string, [number, number, number, number]> = {
+  LTE:   [59, 130, 246, 200],  // blue
+  NR:    [168, 85, 247, 200],  // purple
+  UMTS:  [249, 115, 22, 200],  // orange
+  GSM:   [34, 197, 94, 200],   // green
+  NBIOT: [20, 184, 166, 200],  // teal
+  CDMA:  [239, 68, 68, 200],   // red
+};
+
+const CELLTOWER_ICON_ATLAS =
+  "data:image/svg+xml;utf8," +
+  encodeURIComponent(
+    `<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64">\n      <g fill="white">\n        <rect x="29" y="20" width="6" height="30" rx="2"/>\n        <rect x="22" y="30" width="6" height="20" rx="2"/>\n        <rect x="36" y="30" width="6" height="20" rx="2"/>\n        <path d="M17 14a22 22 0 0 1 6 4" stroke="white" stroke-width="3" fill="none" stroke-linecap="round"/>\n        <path d="M13 10a28 28 0 0 1 8 5" stroke="white" stroke-width="2.5" fill="none" stroke-linecap="round"/>\n        <path d="M47 14a22 22 0 0 0-6 4" stroke="white" stroke-width="3" fill="none" stroke-linecap="round"/>\n        <path d="M51 10a28 28 0 0 0-8 5" stroke="white" stroke-width="2.5" fill="none" stroke-linecap="round"/>\n        <circle cx="32" cy="14" r="4"/>\n        <rect x="20" y="50" width="24" height="4" rx="2"/>\n      </g>\n    </svg>`,
+  );
 
 const SATELLITE_ICON_ATLAS =
   "data:image/svg+xml;utf8," +

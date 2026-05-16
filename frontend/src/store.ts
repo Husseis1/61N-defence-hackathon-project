@@ -2,6 +2,8 @@ import { create } from "zustand";
 import type {
   AisVessel,
   BBox,
+  CellTower,
+  CellTowerAnalysis,
   ChokepointAnalysis,
   DataSourceStatus,
   DigiroadAnalysis,
@@ -14,6 +16,11 @@ import type {
   WeatherAnalysis,
 } from "@ipb/shared";
 import { REGION_PRESETS } from "@ipb/shared";
+
+/** Composite unique key for a cell tower. */
+export function towerKey(t: CellTower): string {
+  return `${t.mcc}-${t.mnc}-${t.lac}-${t.cellId}`;
+}
 import type { Feature, Polygon } from "geojson";
 
 export type LayerId =
@@ -27,6 +34,7 @@ export type LayerId =
   | "mcoo"
   | "digiroad"
   | "chokepoints"
+  | "celltowers"
   | "terrain3d";
 
 export interface VisibleLayers {
@@ -40,6 +48,7 @@ export interface VisibleLayers {
   mcoo: boolean;
   digiroad: boolean;
   chokepoints: boolean;
+  celltowers: boolean;
   terrain3d: boolean;
 }
 
@@ -113,6 +122,13 @@ interface AppState {
   setDigiroad: (d: DigiroadAnalysis | null) => void;
   chokepoints: ChokepointAnalysis | null;
   setChokepoints: (ch: ChokepointAnalysis | null) => void;
+  celltowers: CellTowerAnalysis | null;
+  setCelltowers: (ct: CellTowerAnalysis | null) => void;
+
+  /** Set of composite tower keys currently selected by the user. */
+  selectedTowerKeys: Set<string>;
+  toggleTowerSelection: (key: string) => void;
+  clearTowerSelection: () => void;
 
   sources: DataSourceStatus[];
   setSources: (s: DataSourceStatus[]) => void;
@@ -148,6 +164,7 @@ export const useStore = create<AppState>((set) => ({
     mcoo: false,
     digiroad: false,
     chokepoints: false,
+    celltowers: false,
     terrain3d: false,
   },
   toggleLayer: (l) =>
@@ -159,8 +176,8 @@ export const useStore = create<AppState>((set) => ({
   toggleSatelliteLayer: (l) =>
     set((s) => ({ satelliteLayers: { ...s.satelliteLayers, [l]: !s.satelliteLayers[l] } })),
   maritimeLayers: {
-    path: true,
-    trajectory: true,
+    path: false,
+    trajectory: false,
   },
   toggleMaritimeLayer: (l) =>
     set((s) => ({ maritimeLayers: { ...s.maritimeLayers, [l]: !s.maritimeLayers[l] } })),
@@ -196,6 +213,18 @@ export const useStore = create<AppState>((set) => ({
   setDigiroad: (d) => set({ digiroad: d }),
   chokepoints: null,
   setChokepoints: (ch) => set({ chokepoints: ch }),
+  celltowers: null,
+  setCelltowers: (ct) => set({ celltowers: ct }),
+
+  selectedTowerKeys: new Set<string>(),
+  toggleTowerSelection: (key) =>
+    set((s) => {
+      const next = new Set(s.selectedTowerKeys);
+      if (next.has(key)) next.delete(key);
+      else next.add(key);
+      return { selectedTowerKeys: next };
+    }),
+  clearTowerSelection: () => set({ selectedTowerKeys: new Set<string>() }),
 
   sources: [],
   setSources: (s) => set({ sources: s }),
