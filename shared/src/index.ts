@@ -322,6 +322,14 @@ export interface ScenarioEntity {
   path: ScenarioWaypoint[];
   startAnchorId?: string;
   goalAnchorId?: string;
+  startPosition?: {
+    lon: number;
+    lat: number;
+  };
+  goalPosition?: {
+    lon: number;
+    lat: number;
+  };
 }
 
 export interface ScenarioPlayback {

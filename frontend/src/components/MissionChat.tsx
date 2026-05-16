@@ -6,7 +6,7 @@ import { REGION_PRESETS, useStore } from "../store";
 type Message = { role: "assistant" | "user"; content: string };
 type PlanVersion = { version: string; brief: MissionBrief; plan: MissionPlan };
 const EXAMPLE_BRIEF = {
-  objective: "Evacuate civilians from Geta to Turku",
+  objective: "Evacuate civilians from Saltvik to Turku",
   endState: "Save civilians",
   forces: "Ships and transportation aircrafts.",
   constraints: "Stormy weather",

@@ -409,7 +409,7 @@ function groundScenarioEntity(
 ): ScenarioPlayback["entities"][number] {
   const anchors = payload.context.mapAnchors ?? [];
   const namedPair = resolveNamedMissionAnchorPair(payload);
-  const useNamedPair = entity.kind === "civilian" && namedPair != null;
+  const useNamedPair = entity.status !== "holding" && namedPair != null;
   const start = useNamedPair
     ? namedPair[0]
     : anchors.find((anchor) => anchor.id === entity.startAnchorId);
@@ -422,6 +422,10 @@ function groundScenarioEntity(
   return {
     ...entity,
     path: [normalizedStart, ...entity.path.slice(0, 3), normalizedGoal],
+    startAnchorId: start?.id ?? entity.startAnchorId,
+    goalAnchorId: goal?.id ?? entity.goalAnchorId,
+    startPosition: start ? { lon: start.lon, lat: start.lat } : undefined,
+    goalPosition: goal ? { lon: goal.lon, lat: goal.lat } : undefined,
   };
 }
 
@@ -430,12 +434,26 @@ function resolveNamedMissionAnchorPair(
 ): [NonNullable<MissionContextSummary["mapAnchors"]>[number], NonNullable<MissionContextSummary["mapAnchors"]>[number]] | null {
   const anchors = payload.context.mapAnchors ?? [];
   const objective = payload.brief.objective?.toLowerCase() ?? "";
+  const fromToMatch = objective.match(/\bfrom\s+(.+?)\s+to\s+(.+?)(?:$|[.,;])/i);
+  if (fromToMatch) {
+    const start = findAnchorByName(anchors, fromToMatch[1]);
+    const goal = findAnchorByName(anchors, fromToMatch[2]);
+    if (start && goal) return [start, goal];
+  }
   const matches = anchors
     .map((anchor) => ({ anchor, index: objective.indexOf(anchor.label.toLowerCase()) }))
     .filter((entry) => entry.index >= 0)
     .sort((a, b) => a.index - b.index);
   if (matches.length < 2) return null;
   return [matches[0].anchor, matches[1].anchor];
+}
+
+function findAnchorByName(
+  anchors: NonNullable<MissionContextSummary["mapAnchors"]>,
+  name: string,
+) {
+  const normalized = name.trim().toLowerCase();
+  return anchors.find((anchor) => anchor.label.toLowerCase() === normalized);
 }
 
 function fallbackAnchors(context: MissionContextSummary): [ScenarioWaypoint, ScenarioWaypoint, ScenarioWaypoint] {

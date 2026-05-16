@@ -1075,11 +1075,13 @@ export function MapView() {
   const scenarioLayers = useMemo(() => {
     if (!scenarioPlayback) return [];
     const bbox = useStore.getState().activeBbox ?? REGION_PRESETS[region].bbox;
-    const entities = scenarioPlayback.entities.map((entity) => ({
+    const entities = scenarioPlayback.entities
+      .filter((entity) => entity.kind !== "civilian")
+      .map((entity) => ({
       entity,
-      path: entity.path.map((point) => normalizedPointToLngLat(point.x, point.y, bbox)),
+      path: scenarioEntityPath(entity, bbox),
       position: scenarioEntityPosition(entity, bbox, playbackNow / scenarioPlayback.durationSeconds),
-    }));
+      }));
     const coordinationPoints = scenarioCoordinationPoints(entities);
     return [
       new PathLayer({
@@ -1185,7 +1187,7 @@ function normalizedPointToLngLat(x: number, y: number, bbox: BBox): [number, num
 }
 
 function scenarioEntityPosition(entity: ScenarioEntity, bbox: BBox, progress: number): [number, number] {
-  const path = entity.path.map((point) => normalizedPointToLngLat(point.x, point.y, bbox));
+  const path = scenarioEntityPath(entity, bbox);
   if (path.length === 1) return path[0];
   if (entity.status === "holding") return path[0];
   const clamped = entity.status === "delayed" ? Math.min(progress * 0.55, 1) : Math.min(progress, 1);
@@ -1196,6 +1198,18 @@ function scenarioEntityPosition(entity: ScenarioEntity, bbox: BBox, progress: nu
     path[index][0] + (path[index + 1][0] - path[index][0]) * local,
     path[index][1] + (path[index + 1][1] - path[index][1]) * local,
   ];
+}
+
+function scenarioEntityPath(entity: ScenarioEntity, bbox: BBox): [number, number][] {
+  const normalizedPath = entity.path.map((point) => normalizedPointToLngLat(point.x, point.y, bbox));
+  const start = entity.startPosition
+    ? [entity.startPosition.lon, entity.startPosition.lat] as [number, number]
+    : normalizedPath[0];
+  const goal = entity.goalPosition
+    ? [entity.goalPosition.lon, entity.goalPosition.lat] as [number, number]
+    : normalizedPath[normalizedPath.length - 1];
+  const middle = normalizedPath.slice(1, -1);
+  return [start, ...middle, goal].filter((point): point is [number, number] => point != null);
 }
 
 function scenarioIconName(entity: ScenarioEntity): keyof typeof SCENARIO_ICON_MAPPING {
