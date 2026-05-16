@@ -49,6 +49,9 @@ API_KEY_MARITIME=...   # AISStream API key (server-side only)
 API_KEY_MML=...        # optional: MML road data; app falls back to OSM roads without it
 API_KEY_N2YO=...       # optional: live satellite tracking
 API_KEY_OPENCELL=...   # optional: OpenCellID tower data
+MODEL_PROVIDER=gemini   # use `ollama` for local-only experiments
+GEMINI_API_KEY=...      # hosted mission AI for deployment
+GEMINI_MODEL=gemini-2.5-flash
 ```
 
 `.env` is gitignored. Secrets never reach the browser for backend-only keys.

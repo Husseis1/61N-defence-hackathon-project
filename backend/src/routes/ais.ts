@@ -94,108 +94,172 @@ function cleanAisText(value: string | undefined): string | undefined {
   return cleaned || undefined;
 }
 
-/** Connect to AISStream and feed `store`. Auto-reconnects with backoff. */
-function startAisStream() {
+const AIS_RETRY_MAX_MS = 30_000;
+const AIS_RATE_LIMIT_COOLDOWN_MS = 5 * 60_000;
+let socket: WebSocket | null = null;
+let requestedBbox: BBox | undefined;
+let subscribedBbox: BBox | undefined;
+let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
+let backoffMs = 1000;
+let cooldownUntil = 0;
+let connecting = false;
+
+function sameBbox(a?: BBox, b?: BBox): boolean {
+  return Boolean(a && b && a.every((value, index) => value === b[index]));
+}
+
+function subscriptionMessage(apiKey: string, bbox: BBox) {
+  const [minLon, minLat, maxLon, maxLat] = bbox;
+  return {
+    APIKey: apiKey,
+    BoundingBoxes: [
+      [
+        [minLat, minLon],
+        [maxLat, maxLon],
+      ],
+    ],
+    FilterMessageTypes: ["PositionReport", "ShipStaticData"],
+  };
+}
+
+function scheduleReconnect() {
+  if (!requestedBbox || reconnectTimer) return;
+  const now = Date.now();
+  const delay = Math.max(backoffMs, cooldownUntil - now, 0);
+  console.warn(`[ais] disconnected; reconnect in ${delay}ms`);
+  if (cooldownUntil > now) {
+    sourceTracker.mark("aisstream", "unavailable", "rate limited by AISStream");
+  } else {
+    sourceTracker.mark("aisstream", "partial", "reconnecting");
+  }
+  reconnectTimer = setTimeout(() => {
+    reconnectTimer = null;
+    connectAisStream();
+  }, delay);
+  backoffMs = Math.min(backoffMs * 2, AIS_RETRY_MAX_MS);
+}
+
+function connectAisStream() {
   const apiKey = process.env.API_KEY_MARITIME;
   if (!apiKey) {
     console.warn("[ais] API_KEY_MARITIME not set; AIS stream disabled");
     sourceTracker.mark("aisstream", "unavailable", "API_KEY_MARITIME missing in env");
     return;
   }
+  if (!requestedBbox || connecting || socket || Date.now() < cooldownUntil) return;
 
-  let backoffMs = 1000;
-  const connect = () => {
-    const ws = new WebSocket("wss://stream.aisstream.io/v0/stream");
+  connecting = true;
+  const ws = new WebSocket("wss://stream.aisstream.io/v0/stream");
+  socket = ws;
 
-    ws.on("open", () => {
-      // Worldwide subscription; bbox-filter on read.
-      // AISStream requires a BoundingBoxes array of [[lat1,lon1],[lat2,lon2]] pairs.
-      const sub = {
-        APIKey: apiKey,
-        BoundingBoxes: [
-          [
-            [-90, -180],
-            [90, 180],
-          ],
-        ],
-        FilterMessageTypes: ["PositionReport", "ShipStaticData"],
-      };
-      ws.send(JSON.stringify(sub));
-      backoffMs = 1000;
-      console.log("[ais] connected to AISStream");
-      sourceTracker.mark("aisstream", "available", "streaming");
-    });
+  ws.on("open", () => {
+    if (!requestedBbox) return;
+    ws.send(JSON.stringify(subscriptionMessage(apiKey, requestedBbox)));
+    subscribedBbox = requestedBbox;
+    backoffMs = 1000;
+    connecting = false;
+    console.log(`[ais] connected to AISStream for bbox ${requestedBbox.join(",")}`);
+    sourceTracker.mark("aisstream", "available", "streaming");
+  });
 
-    ws.on("message", (raw) => {
-      try {
-        const msg = JSON.parse(raw.toString()) as {
-          MessageType?: string;
-          MetaData?: { MMSI: number; ShipName?: string; latitude?: number; longitude?: number };
-          Message?: {
-            PositionReport?: {
-              UserID: number;
-              Latitude: number;
-              Longitude: number;
-              Sog?: number;
-              Cog?: number;
-              TrueHeading?: number;
-              NavigationalStatus?: number;
-            };
-            ShipStaticData?: { UserID: number; Name?: string; Type?: number; Destination?: string };
+  ws.on("message", (raw) => {
+    try {
+      const msg = JSON.parse(raw.toString()) as {
+        MessageType?: string;
+        MetaData?: { MMSI: number; ShipName?: string; latitude?: number; longitude?: number };
+        Message?: {
+          PositionReport?: {
+            UserID: number;
+            Latitude: number;
+            Longitude: number;
+            Sog?: number;
+            Cog?: number;
+            TrueHeading?: number;
+            NavigationalStatus?: number;
           };
+          ShipStaticData?: { UserID: number; Name?: string; Type?: number; Destination?: string };
         };
+      };
 
-        const pos = msg.Message?.PositionReport;
-        if (pos && msg.MetaData) {
-          store.upsert({
-            mmsi: pos.UserID,
-            shipName: msg.MetaData.ShipName?.trim(),
-            position: {
-              type: "Feature",
-              properties: {},
-              geometry: { type: "Point", coordinates: [pos.Longitude, pos.Latitude] },
-            },
-            speedKnots: pos.Sog,
-            courseDeg: pos.Cog,
-            headingDeg: pos.TrueHeading,
-            navStatus: pos.NavigationalStatus,
-            timestamp: new Date().toISOString(),
-          });
-        }
-
-        const staticData = msg.Message?.ShipStaticData;
-        if (staticData) {
-          store.upsertStaticData(staticData.UserID, {
-            shipName: staticData.Name?.trim(),
-            shipType: staticData.Type,
-            destination: cleanAisText(staticData.Destination),
-          });
-        }
-      } catch {
-        // ignore malformed frames
+      const pos = msg.Message?.PositionReport;
+      if (pos && msg.MetaData) {
+        store.upsert({
+          mmsi: pos.UserID,
+          shipName: msg.MetaData.ShipName?.trim(),
+          position: {
+            type: "Feature",
+            properties: {},
+            geometry: { type: "Point", coordinates: [pos.Longitude, pos.Latitude] },
+          },
+          speedKnots: pos.Sog,
+          courseDeg: pos.Cog,
+          headingDeg: pos.TrueHeading,
+          navStatus: pos.NavigationalStatus,
+          timestamp: new Date().toISOString(),
+        });
       }
-    });
 
-    ws.on("close", () => {
-      console.warn(`[ais] disconnected; reconnect in ${backoffMs}ms`);
-      sourceTracker.mark("aisstream", "partial", "reconnecting");
-      setTimeout(connect, backoffMs);
-      backoffMs = Math.min(backoffMs * 2, 30_000);
-    });
+      const staticData = msg.Message?.ShipStaticData;
+      if (staticData) {
+        store.upsertStaticData(staticData.UserID, {
+          shipName: staticData.Name?.trim(),
+          shipType: staticData.Type,
+          destination: cleanAisText(staticData.Destination),
+        });
+      }
+    } catch {
+      // ignore malformed frames
+    }
+  });
 
-    ws.on("error", (err) => {
-      console.error("[ais] error:", err.message);
-      sourceTracker.mark("aisstream", "partial", err.message);
-    });
-  };
-  connect();
+  ws.on("unexpected-response", (_req, response) => {
+    response.resume();
+    if (socket === ws) socket = null;
+    subscribedBbox = undefined;
+    connecting = false;
+    if (response.statusCode === 429) {
+      cooldownUntil = Date.now() + AIS_RATE_LIMIT_COOLDOWN_MS;
+      sourceTracker.mark("aisstream", "unavailable", "rate limited by AISStream");
+      console.warn("[ais] AISStream rate limited this key; cooling down for 300000ms");
+    } else {
+      sourceTracker.mark("aisstream", "partial", `AISStream HTTP ${response.statusCode}`);
+    }
+    scheduleReconnect();
+  });
+
+  ws.on("close", () => {
+    if (socket === ws) socket = null;
+    subscribedBbox = undefined;
+    connecting = false;
+    scheduleReconnect();
+  });
+
+  ws.on("error", (err) => {
+    console.error("[ais] error:", err.message);
+    sourceTracker.mark("aisstream", "partial", err.message);
+  });
+}
+
+function ensureAisStream(bbox?: BBox) {
+  if (!bbox) return;
+  requestedBbox = bbox;
+
+  if (socket?.readyState === WebSocket.OPEN && !sameBbox(subscribedBbox, bbox)) {
+    const apiKey = process.env.API_KEY_MARITIME;
+    if (!apiKey) return;
+    socket.send(JSON.stringify(subscriptionMessage(apiKey, bbox)));
+    subscribedBbox = bbox;
+    console.log(`[ais] updated AISStream bbox to ${bbox.join(",")}`);
+    return;
+  }
+
+  connectAisStream();
 }
 
 export function registerAisRoutes(app: Hono) {
-  startAisStream();
-
   app.get("/api/ais/vessels", (c) => {
     const bbox = parseBbox(c.req.query("bbox")) ?? undefined;
+    ensureAisStream(bbox);
     const vessels = store.list(bbox);
     return c.json({
       vessels,

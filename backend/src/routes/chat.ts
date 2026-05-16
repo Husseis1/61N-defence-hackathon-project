@@ -27,6 +27,14 @@ const FOLLOW_UPS: Record<keyof MissionBrief, string> = {
   support: "What support is available, such as ISR, fires, engineers, logistics, or evacuation?",
 };
 
+type ModelProvider = "gemini" | "ollama";
+
+const PLAN_SYSTEM_PROMPT =
+  "You are a military mission-planning assistant. Use only the supplied mission brief and operational context. You must explicitly incorporate map and API context when it is relevant: roads, bridges, tunnels, restricted bridges, mobility classification, chokepoints, population centers, live maritime contacts, satellite passes, weather, and illumination. Return concise JSON with keys summary, recommendedApproach, keyRisks, dataUsed. recommendedApproach, keyRisks, and dataUsed must be arrays of short strings.";
+
+const CHAT_SYSTEM_PROMPT =
+  "You are a concise mission-planning assistant. Answer the user's question directly. Use the mission brief and operational context when relevant. If the user asks a general factual question, answer it normally instead of forcing a mission-planning reply.";
+
 export function registerChatRoutes(app: Hono) {
   app.post("/api/chat", async (c) => {
     const payload = (await c.req.json()) as MissionChatRequest;
@@ -126,7 +134,7 @@ function planningStatuses(brief: MissionBrief, context: MissionContextSummary): 
       label: `Using roads, bridges, tunnels (${context.tunnelsLoaded}), ${context.vesselCount} vessels, and ${context.satellitePasses} satellite passes`,
       progress: 76,
     },
-    { stage: "model", label: "Generating candidate course of action with the local model", progress: 88 },
+    { stage: "model", label: "Generating candidate course of action with the model", progress: 88 },
     { stage: "synthesis", label: "Synthesizing recommendation and key risks", progress: 96 },
   ];
 }
@@ -135,7 +143,7 @@ function chatStatuses(message: string): MissionPlanningStatus[] {
   return [
     { stage: "brief", label: `Reading follow-up question: ${message}`, progress: 20 },
     { stage: "context", label: "Checking mission brief and operational context", progress: 52 },
-    { stage: "model", label: "Generating answer with the local model", progress: 82 },
+    { stage: "model", label: "Generating answer with the model", progress: 82 },
   ];
 }
 
@@ -215,6 +223,10 @@ function parseTemplateFields(message: string): MissionBrief {
 
 async function buildMissionPlan(brief: MissionBrief, context: MissionContextSummary): Promise<MissionPlan> {
   const fallback = buildFallbackPlan(brief, context);
+  if (activeModelProvider() === "gemini") {
+    const plan = await generateGeminiPlan(brief, context);
+    if (plan) return plan;
+  }
   for (const model of ollamaModels()) {
     try {
     const response = await fetch(`${process.env.OLLAMA_BASE_URL ?? "http://localhost:11434"}/api/chat`, {
@@ -227,8 +239,7 @@ async function buildMissionPlan(brief: MissionBrief, context: MissionContextSumm
         messages: [
           {
             role: "system",
-            content:
-              "You are a military mission-planning assistant. Use only the supplied mission brief and operational context. You must explicitly incorporate map and API context when it is relevant: roads, bridges, tunnels, restricted bridges, mobility classification, chokepoints, population centers, live maritime contacts, satellite passes, weather, and illumination. Return concise JSON with keys summary, recommendedApproach, keyRisks, dataUsed. recommendedApproach, keyRisks, and dataUsed must be arrays of short strings.",
+            content: PLAN_SYSTEM_PROMPT,
           },
           {
             role: "user",
@@ -268,6 +279,14 @@ async function streamMissionPlan(
   onDraft: (draft: MissionDraftUpdate) => void,
 ): Promise<MissionPlan> {
   const fallback = buildFallbackPlan(brief, context);
+  if (activeModelProvider() === "gemini") {
+    const plan = await generateGeminiPlan(brief, context);
+    if (plan) {
+      onDraft({ content: JSON.stringify(plan) });
+      onStatus({ stage: "synthesis", label: "Finalizing recommendation", progress: 96 });
+      return plan;
+    }
+  }
   for (const model of ollamaModels()) {
     try {
     const response = await fetch(`${process.env.OLLAMA_BASE_URL ?? "http://localhost:11434"}/api/chat`, {
@@ -280,8 +299,7 @@ async function streamMissionPlan(
         messages: [
           {
             role: "system",
-            content:
-              "You are a military mission-planning assistant. Use only the supplied mission brief and operational context. You must explicitly incorporate map and API context when it is relevant: roads, bridges, tunnels, restricted bridges, mobility classification, chokepoints, population centers, live maritime contacts, satellite passes, weather, and illumination. Return concise JSON with keys summary, recommendedApproach, keyRisks, dataUsed. recommendedApproach, keyRisks, and dataUsed must be arrays of short strings.",
+            content: PLAN_SYSTEM_PROMPT,
           },
           {
             role: "user",
@@ -344,18 +362,115 @@ function ollamaModels(): string[] {
   return Array.from(new Set([preferred, "gemma3:270m"]));
 }
 
+function activeModelProvider(): ModelProvider {
+  const configured = process.env.MODEL_PROVIDER;
+  if (configured === "gemini" || configured === "ollama") return configured;
+  return process.env.GEMINI_API_KEY ? "gemini" : "ollama";
+}
+
+function geminiModel(): string {
+  return process.env.GEMINI_MODEL ?? "gemini-2.5-flash";
+}
+
+async function generateGeminiPlan(
+  brief: MissionBrief,
+  context: MissionContextSummary,
+): Promise<MissionPlan | null> {
+  const text = await callGemini(
+    [
+      PLAN_SYSTEM_PROMPT,
+      JSON.stringify({ brief, context }),
+    ].join("\n\n"),
+    {
+      responseMimeType: "application/json",
+    },
+  );
+  if (!text) return null;
+  return parseMissionPlan(text);
+}
+
+async function generateGeminiChatReply(
+  message: string,
+  brief: MissionBrief,
+  context: MissionContextSummary,
+): Promise<string | null> {
+  return callGemini(
+    [
+      CHAT_SYSTEM_PROMPT,
+      JSON.stringify({ question: message, brief, context }),
+    ].join("\n\n"),
+  );
+}
+
+async function callGemini(
+  prompt: string,
+  generationConfig?: Record<string, unknown>,
+): Promise<string | null> {
+  const apiKey = process.env.GEMINI_API_KEY;
+  if (!apiKey) return null;
+  try {
+    const response = await fetch(
+      `https://generativelanguage.googleapis.com/v1beta/models/${geminiModel()}:generateContent`,
+      {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "x-goog-api-key": apiKey,
+        },
+        body: JSON.stringify({
+          contents: [{ parts: [{ text: prompt }] }],
+          ...(generationConfig ? { generationConfig } : {}),
+        }),
+      },
+    );
+    if (!response.ok) return null;
+    const payload = (await response.json()) as {
+      candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>;
+    };
+    const text = payload.candidates?.[0]?.content?.parts
+      ?.map((part) => part.text ?? "")
+      .join("")
+      .trim();
+    return text || null;
+  } catch {
+    return null;
+  }
+}
+
+function parseMissionPlan(content: string): MissionPlan | null {
+  try {
+    const parsed = JSON.parse(content) as Partial<MissionPlan>;
+    if (
+      typeof parsed.summary !== "string" ||
+      !Array.isArray(parsed.recommendedApproach) ||
+      !Array.isArray(parsed.keyRisks) ||
+      !Array.isArray(parsed.dataUsed)
+    ) {
+      return null;
+    }
+    return {
+      summary: parsed.summary,
+      recommendedApproach: parsed.recommendedApproach.map(String),
+      keyRisks: parsed.keyRisks.map(String),
+      dataUsed: parsed.dataUsed.map(String),
+    };
+  } catch {
+    return null;
+  }
+}
+
 function statusFromModelContent(content: string): MissionPlanningStatus | null {
   if (content.includes('"dataUsed"')) {
-    return { stage: "synthesis", label: "Gemma is listing the data used", progress: 96 };
+    return { stage: "synthesis", label: "The model is listing the data used", progress: 96 };
   }
   if (content.includes('"keyRisks"')) {
-    return { stage: "synthesis", label: "Gemma is assessing key risks", progress: 91 };
+    return { stage: "synthesis", label: "The model is assessing key risks", progress: 91 };
   }
   if (content.includes('"recommendedApproach"')) {
-    return { stage: "model", label: "Gemma is developing the recommended approach", progress: 84 };
+    return { stage: "model", label: "The model is developing the recommended approach", progress: 84 };
   }
   if (content.includes('"summary"')) {
-    return { stage: "model", label: "Gemma is drafting the mission summary", progress: 78 };
+    return { stage: "model", label: "The model is drafting the mission summary", progress: 78 };
   }
   return null;
 }
@@ -367,6 +482,14 @@ async function streamChatReply(
   onStatus: (status: MissionPlanningStatus) => void,
   onDraft: (draft: MissionDraftUpdate) => void,
 ): Promise<string> {
+  if (activeModelProvider() === "gemini") {
+    const reply = await generateGeminiChatReply(message, brief, context);
+    if (reply) {
+      onDraft({ content: reply });
+      onStatus({ stage: "synthesis", label: "Finalizing answer", progress: 96 });
+      return reply;
+    }
+  }
   for (const model of ollamaModels()) {
     try {
       const response = await fetch(`${process.env.OLLAMA_BASE_URL ?? "http://localhost:11434"}/api/chat`, {
@@ -378,8 +501,7 @@ async function streamChatReply(
           messages: [
             {
               role: "system",
-              content:
-                "You are a concise mission-planning assistant. Answer the user's question directly. Use the mission brief and operational context when relevant. If the user asks a general factual question, answer it normally instead of forcing a mission-planning reply.",
+              content: CHAT_SYSTEM_PROMPT,
             },
             {
               role: "user",
@@ -415,7 +537,7 @@ async function streamChatReply(
       continue;
     }
   }
-  return "I could not reach a local model for that follow-up question.";
+  return buildFallbackChatReply(message, brief, context);
 }
 
 function buildFallbackPlan(brief: MissionBrief, context: MissionContextSummary): MissionPlan {
@@ -449,4 +571,52 @@ function buildFallbackPlan(brief: MissionBrief, context: MissionContextSummary):
       "MCOO and chokepoints",
     ],
   };
+}
+
+function buildFallbackChatReply(
+  message: string,
+  brief: MissionBrief,
+  context: MissionContextSummary,
+): string {
+  const lowered = message.toLowerCase();
+  const parts = [
+    `For ${context.regionName}, the current plan centers on: ${brief.objective}.`,
+  ];
+
+  if (lowered.includes("risk")) {
+    parts.push(
+      context.chokepointCount
+        ? `The main mobility risk is over-reliance on ${context.chokepointCount} identified chokepoints.`
+        : "The main mobility risk is dependence on a limited road and bridge network.",
+    );
+    if (context.populationEstimate) {
+      parts.push(`Civilian exposure also matters because the AO population estimate is ${context.populationEstimate.toLocaleString()}.`);
+    }
+  } else if (lowered.includes("route") || lowered.includes("movement")) {
+    parts.push(
+      context.chokepointCount
+        ? `Prioritize primary and alternate routes that avoid unnecessary dependence on the ${context.chokepointCount} identified chokepoints.`
+        : "Use the road and bridge layers to compare primary and alternate movement corridors.",
+    );
+  } else if (lowered.includes("weather")) {
+    parts.push(
+      context.weatherHighlights.length
+        ? `Current weather context: ${context.weatherHighlights.join(" ")}`
+        : "Use the current weather layer before committing exposed movement or drone employment.",
+    );
+  } else if (lowered.includes("satellite") || lowered.includes("surveillance")) {
+    parts.push(
+      context.satellitePasses
+        ? `There are ${context.satellitePasses} upcoming satellite passes to account for when timing exposed movement.`
+        : "No upcoming satellite passes are currently available from the context feed.",
+    );
+  } else {
+    parts.push(
+      `The desired end state is: ${brief.endState}.`,
+      `Available forces are: ${brief.forces}.`,
+      `The current constraints are: ${brief.constraints}.`,
+    );
+  }
+
+  return parts.join(" ");
 }

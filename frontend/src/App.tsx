@@ -122,6 +122,8 @@ function Header({ onOpenChat }: { onOpenChat: () => void }) {
   const triggerAnalysis = useStore((s) => s.triggerAnalysis);
   const loading = useStore((s) => s.loading);
   const analysisMode = useStore((s) => s.analysisMode);
+  const mapViewMode = useStore((s) => s.mapViewMode);
+  const toggleMapViewMode = useStore((s) => s.toggleMapViewMode);
 
   function selectPreset(id: TargetRegion) {
     const preset = REGION_PRESETS[id];
@@ -154,6 +156,18 @@ function Header({ onOpenChat }: { onOpenChat: () => void }) {
           </option>
         ))}
       </select>
+      <button
+        className="map-mode-toggle"
+        type="button"
+        title={
+          mapViewMode === "classic"
+            ? "MapLibre 3D: terrain DEM + oblique view (OpenFreeMap)"
+            : "Classic flat map (2D)"
+        }
+        onClick={toggleMapViewMode}
+      >
+        {mapViewMode === "classic" ? "3D terrain" : "Classic map"}
+      </button>
       <button className="chat-launcher" type="button" onClick={onOpenChat}>
         Mission AI
       </button>
