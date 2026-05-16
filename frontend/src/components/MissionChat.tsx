@@ -1,21 +1,115 @@
-import { FormEvent, useState } from "react";
-import { api, type MissionBrief, type MissionPlan } from "../api";
-import { useStore } from "../store";
+import { FormEvent, useMemo, useState } from "react";
+import ReactMarkdown from "react-markdown";
+import { api, type MissionBrief, type MissionContextSummary, type MissionPlan, type MissionPlanningStatus } from "../api";
+import { REGION_PRESETS, useStore } from "../store";
 
 type Message = { role: "assistant" | "user"; content: string };
+const EXAMPLE_BRIEF = {
+  objective: "Secure the main ferry corridor and maintain freedom of movement between key islands.",
+  endState: "Friendly forces control the corridor, civilians remain protected, and logistics can move safely.",
+  forces: "One infantry company, two patrol boats, engineer support, and small UAV ISR.",
+  constraints: "Minimize civilian disruption, avoid damage to bridges, and keep weapons tight near settlements.",
+  timeline: "Complete initial control within 24 hours and sustain for 72 hours.",
+};
 
 export function MissionChat({ onClose }: { onClose: () => void }) {
   const region = useStore((s) => s.region);
+  const activeBbox = useStore((s) => s.activeBbox);
+  const osm = useStore((s) => s.osm);
+  const vessels = useStore((s) => s.vessels);
+  const satellite = useStore((s) => s.satellite);
+  const population = useStore((s) => s.population);
+  const mcoo = useStore((s) => s.mcoo);
+  const chokepoints = useStore((s) => s.chokepoints);
+  const digiroad = useStore((s) => s.digiroad);
+  const weather = useStore((s) => s.weather);
+  const light = useStore((s) => s.light);
   const [brief, setBrief] = useState<MissionBrief>({});
+  const [starterBrief, setStarterBrief] = useState<Required<Pick<MissionBrief, "objective" | "endState" | "forces" | "constraints" | "timeline">>>({
+    objective: "",
+    endState: "",
+    forces: "",
+    constraints: "",
+    timeline: "",
+  });
   const [plan, setPlan] = useState<MissionPlan>();
   const [messages, setMessages] = useState<Message[]>([
     {
       role: "assistant",
-      content: "State the mission objective and I will collect the remaining planning constraints.",
+      content: "Fill in the starter brief below. I will ask follow-up questions where the plan is still thin.",
     },
   ]);
+  const [planInserted, setPlanInserted] = useState(false);
   const [draft, setDraft] = useState("");
   const [pending, setPending] = useState(false);
+  const [started, setStarted] = useState(false);
+  const [planningStatus, setPlanningStatus] = useState<MissionPlanningStatus>();
+  const [draftPlan, setDraftPlan] = useState("");
+  const context = useMemo<MissionContextSummary>(() => {
+    const preset = REGION_PRESETS[region];
+    return {
+      regionName: preset.name,
+      regionDescription: preset.description,
+      bbox: activeBbox ?? preset.bbox,
+      roadsLoaded: osm.roads?.meta.elementCount ?? 0,
+      bridgesLoaded: osm.bridges?.meta.elementCount ?? 0,
+      facilitiesLoaded: osm.infrastructure?.meta.elementCount ?? 0,
+      vesselCount: vessels.length,
+      satellitePasses: satellite?.passes.length ?? 0,
+      populationEstimate: population?.totalPopulation,
+      mcooCells: mcoo?.totalCells,
+      chokepointCount: chokepoints?.nodes.length,
+      currentWeather: weather?.forecast[0]
+        ? {
+            temperatureC: weather.forecast[0].temperatureC,
+            windSpeedMs: weather.forecast[0].windSpeedMs,
+            precipitationMm: weather.forecast[0].precipitationMm,
+            visibilityKm: weather.forecast[0].visibilityKm,
+            cloudCoverPct: weather.forecast[0].cloudCoverPct,
+          }
+        : undefined,
+      weatherHighlights: weather?.impacts.slice(0, 4).map((impact) => impact.impact) ?? [],
+      lightHighlights: light.slice(0, 2).map((entry) => `${entry.date}: sunrise ${entry.sunrise}, sunset ${entry.sunset}`),
+      mobility: mcoo
+        ? {
+            goPercent: Math.round((mcoo.goCount / mcoo.totalCells) * 100),
+            slowGoPercent: Math.round((mcoo.slowGoCount / mcoo.totalCells) * 100),
+            noGoPercent: Math.round((mcoo.noGoCount / mcoo.totalCells) * 100),
+            avgElevation: mcoo.avgElevation,
+            maxSlope: mcoo.maxSlope,
+          }
+        : undefined,
+      roadNetwork: digiroad
+        ? {
+            totalRoadKm: digiroad.totalRoadKm,
+            segments: digiroad.segments.length,
+            bridges: digiroad.bridges.length,
+            restrictedBridges: digiroad.bridges.filter((bridge) => bridge.loadCapacity != null && bridge.loadCapacity < 60).length,
+            mainClasses: Object.entries(digiroad.roadClassBreakdown)
+              .sort((a, b) => b[1] - a[1])
+              .slice(0, 4)
+              .map(([roadClass, count]) => `${roadClass}: ${count}`),
+          }
+        : undefined,
+      topChokepoints: chokepoints?.nodes
+        .slice()
+        .sort((a, b) => b.normalizedScore - a.normalizedScore)
+        .slice(0, 5)
+        .map((node) => `${node.roadNames.join(" / ") || "Unnamed node"} (${Math.round(node.normalizedScore * 100)}%)`) ?? [],
+      populationCenters: population?.places
+        .slice()
+        .sort((a, b) => b.population - a.population)
+        .slice(0, 5)
+        .map((place) => `${place.name}: ${place.population}`) ?? [],
+      maritimeContacts: vessels
+        .slice(0, 8)
+        .map((vessel) => `${vessel.shipName ?? `MMSI ${vessel.mmsi}`}${vessel.destination ? ` -> ${vessel.destination}` : ""}`),
+      upcomingSatellitePasses: satellite?.passes
+        .filter((pass) => new Date(pass.startUTC) > new Date())
+        .slice(0, 6)
+        .map((pass) => `${pass.satName} (${pass.category}) at ${pass.startUTC}`) ?? [],
+    };
+  }, [activeBbox, chokepoints, digiroad, light, mcoo, osm, population, region, satellite, vessels, weather]);
 
   async function submit(event: FormEvent) {
     event.preventDefault();
@@ -25,24 +119,72 @@ export function MissionChat({ onClose }: { onClose: () => void }) {
     setMessages((items) => [...items, { role: "user", content: next }]);
     setDraft("");
     setPending(true);
+    setPlanningStatus({ stage: "brief", label: "Reading your latest input", progress: 8 });
 
     try {
-      const response = await api.chat(next, region, brief);
+      const response = await api.chatStream(next, brief, context, "chat", setPlanningStatus, (draft) => setDraftPlan(draft.content));
       setBrief(response.brief);
-      if (response.plan) setPlan(response.plan);
+      if (response.plan) {
+        setPlan(response.plan);
+        if (!planInserted) setPlanInserted(true);
+      }
       setMessages((items) => [...items, { role: "assistant", content: response.reply }]);
     } catch {
       setMessages((items) => [
         ...items,
         {
           role: "assistant",
-          content: "Mission chat is unavailable until the MVP API is running on port 8000.",
+          content: "Mission chat is unavailable. Check that the backend is running and that Ollama is available if you want model-generated plans.",
         },
       ]);
     } finally {
       setPending(false);
+      setPlanningStatus(undefined);
+      setDraftPlan("");
     }
   }
+
+  async function submitStarterBrief(event: FormEvent) {
+    event.preventDefault();
+    if (pending) return;
+
+    const starterMessage = [
+      `Objective: ${starterBrief.objective}`,
+      `Desired end state: ${starterBrief.endState}`,
+      `Available forces: ${starterBrief.forces}`,
+      `Constraints / ROE: ${starterBrief.constraints}`,
+      `Timeline: ${starterBrief.timeline}`,
+    ].join("\n");
+
+    setMessages((items) => [...items, { role: "user", content: starterMessage }]);
+    setBrief((current) => ({ ...current, ...starterBrief }));
+    setPending(true);
+    setPlanningStatus({ stage: "brief", label: "Reading the starter brief", progress: 8 });
+
+    try {
+      const response = await api.chatStream(starterMessage, brief, context, "plan", setPlanningStatus, (draft) => setDraftPlan(draft.content));
+      setBrief(response.brief);
+      if (response.plan) {
+        setPlan(response.plan);
+        if (!planInserted) setPlanInserted(true);
+      }
+      setMessages((items) => [...items, { role: "assistant", content: response.reply }]);
+      setStarted(true);
+    } catch {
+      setMessages((items) => [
+        ...items,
+        {
+          role: "assistant",
+          content: "Mission chat is unavailable. Check that the backend is running and that Ollama is available if you want model-generated plans.",
+        },
+      ]);
+    } finally {
+      setPending(false);
+      setPlanningStatus(undefined);
+      setDraftPlan("");
+    }
+  }
+
 
   return (
     <section className="panel chat-panel">
@@ -54,7 +196,7 @@ export function MissionChat({ onClose }: { onClose: () => void }) {
           </button>
         </div>
         <div className="brief-grid">
-          {(["objective", "forces", "roe", "timeline"] as const).map((field) => (
+          {(["objective", "endState", "forces", "constraints", "timeline"] as const).map((field) => (
             <div key={field}>
               <span>{field}</span>
               <strong>{brief[field] ? "Set" : "Missing"}</strong>
@@ -65,29 +207,96 @@ export function MissionChat({ onClose }: { onClose: () => void }) {
 
       <div className="messages">
         {messages.map((message, index) => (
-          <p className={message.role} key={`${message.role}-${index}`}>
-            {message.content}
-          </p>
+          <div className="message-block" key={`${message.role}-${index}`}>
+            {message.role === "assistant" ? (
+              <div className="assistant markdown-message">
+                <ReactMarkdown>{message.content}</ReactMarkdown>
+              </div>
+            ) : (
+              <p className="user">{message.content}</p>
+            )}
+            {planInserted && plan && message.role === "user" && messages.findIndex((item) => item.role === "user") === index && (
+              <PlanSummary plan={plan} />
+            )}
+          </div>
         ))}
+        {!started && (
+          <form className="starter-brief-form" onSubmit={submitStarterBrief}>
+            <div className="starter-form-actions">
+              <span>Starter brief</span>
+              <button
+                type="button"
+                onClick={() => setStarterBrief(EXAMPLE_BRIEF)}
+              >
+                Use example
+              </button>
+            </div>
+            {([
+              ["objective", "Objective"],
+              ["endState", "Desired end state"],
+              ["forces", "Available forces"],
+              ["constraints", "Constraints / ROE"],
+              ["timeline", "Timeline"],
+            ] as const).map(([field, label]) => (
+              <label key={field}>
+                <span>{label}</span>
+                <textarea
+                  value={starterBrief[field]}
+                  onChange={(event) => setStarterBrief((current) => ({ ...current, [field]: event.target.value }))}
+                />
+              </label>
+            ))}
+            <button disabled={pending}>Start planning</button>
+          </form>
+        )}
       </div>
 
-      <form className="chat-form" onSubmit={submit}>
-        <input
-          value={draft}
-          onChange={(event) => setDraft(event.target.value)}
-          placeholder="Describe the mission..."
-        />
-        <button aria-label="Send message" disabled={pending}>
-          Send
-        </button>
-      </form>
-
-      {plan && (
-        <div className="plan-summary">
-          <h3>Initial Plan</h3>
-          <p>{plan.summary}</p>
+      {pending && planningStatus && (
+        <div className="planning-progress" aria-live="polite">
+          <div>
+            <span>Planning</span>
+            <strong>{planningStatus.label}</strong>
+          </div>
+          <progress value={planningStatus.progress} max={100} />
         </div>
       )}
+
+      {pending && draftPlan && (
+        <div className="draft-plan">
+          <h3>Live Draft</h3>
+          <pre>{draftPlan}</pre>
+        </div>
+      )}
+
+      {started && (
+        <form className="chat-form" onSubmit={submit}>
+          <textarea
+            value={draft}
+            onChange={(event) => setDraft(event.target.value)}
+            placeholder="Add detail or answer the next question..."
+          />
+          <button aria-label="Send message" disabled={pending}>
+            Send
+          </button>
+        </form>
+      )}
+
     </section>
+  );
+}
+
+function PlanSummary({ plan }: { plan: MissionPlan }) {
+  return (
+    <div className="plan-summary">
+      <h3>Initial Plan</h3>
+      <p>{plan.summary}</p>
+      <ul>
+        {plan.recommendedApproach.map((item) => <li key={item}>{item}</li>)}
+      </ul>
+      <h3>Key Risks</h3>
+      <ul>
+        {plan.keyRisks.map((item) => <li key={item}>{item}</li>)}
+      </ul>
+    </div>
   );
 }

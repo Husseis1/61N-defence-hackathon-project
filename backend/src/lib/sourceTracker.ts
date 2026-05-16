@@ -32,6 +32,10 @@ class SourceTracker {
     });
   }
 
+  get(id: string): DataSourceStatus | undefined {
+    return this.state.get(id);
+  }
+
   snapshot(): DataSourceStatus[] {
     return [...this.state.values()];
   }
