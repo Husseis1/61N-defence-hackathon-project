@@ -200,14 +200,14 @@ async function buildMissionPlan(brief: MissionBrief, context: MissionContextSumm
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
-        model: process.env.OLLAMA_MODEL ?? "gemma4:e4b",
+        model: process.env.OLLAMA_MODEL ?? "gemma3:1b",
         stream: false,
         format: "json",
         messages: [
           {
             role: "system",
             content:
-              "You are a military mission-planning assistant. Use only the supplied mission brief and operational context. Return concise JSON with keys summary, recommendedApproach, keyRisks, dataUsed. recommendedApproach, keyRisks, and dataUsed must be arrays of short strings.",
+              "You are a military mission-planning assistant. Use only the supplied mission brief and operational context. You must explicitly incorporate map and API context when it is relevant: roads, bridges, restricted bridges, mobility classification, chokepoints, population centers, live maritime contacts, satellite passes, weather, and illumination. Return concise JSON with keys summary, recommendedApproach, keyRisks, dataUsed. recommendedApproach, keyRisks, and dataUsed must be arrays of short strings.",
           },
           {
             role: "user",
@@ -250,14 +250,14 @@ async function streamMissionPlan(
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
-        model: process.env.OLLAMA_MODEL ?? "gemma4:e4b",
+        model: process.env.OLLAMA_MODEL ?? "gemma3:1b",
         stream: true,
         format: "json",
         messages: [
           {
             role: "system",
             content:
-              "You are a military mission-planning assistant. Use only the supplied mission brief and operational context. Return concise JSON with keys summary, recommendedApproach, keyRisks, dataUsed. recommendedApproach, keyRisks, and dataUsed must be arrays of short strings.",
+              "You are a military mission-planning assistant. Use only the supplied mission brief and operational context. You must explicitly incorporate map and API context when it is relevant: roads, bridges, restricted bridges, mobility classification, chokepoints, population centers, live maritime contacts, satellite passes, weather, and illumination. Return concise JSON with keys summary, recommendedApproach, keyRisks, dataUsed. recommendedApproach, keyRisks, and dataUsed must be arrays of short strings.",
           },
           {
             role: "user",

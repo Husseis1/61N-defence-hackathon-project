@@ -260,8 +260,33 @@ export interface MissionContextSummary {
   populationEstimate?: number;
   mcooCells?: number;
   chokepointCount?: number;
+  currentWeather?: {
+    temperatureC: number;
+    windSpeedMs: number;
+    precipitationMm: number;
+    visibilityKm?: number;
+    cloudCoverPct?: number;
+  };
   weatherHighlights: string[];
   lightHighlights: string[];
+  mobility?: {
+    goPercent: number;
+    slowGoPercent: number;
+    noGoPercent: number;
+    avgElevation: number;
+    maxSlope: number;
+  };
+  roadNetwork?: {
+    totalRoadKm: number;
+    segments: number;
+    bridges: number;
+    restrictedBridges: number;
+    mainClasses: string[];
+  };
+  topChokepoints: string[];
+  populationCenters: string[];
+  maritimeContacts: string[];
+  upcomingSatellitePasses: string[];
 }
 
 export interface MissionPlan {

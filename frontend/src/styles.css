@@ -203,6 +203,11 @@ body,
   gap: 8px;
 }
 
+.message-block {
+  display: grid;
+  gap: 8px;
+}
+
 .messages p {
   margin: 0;
   padding: 9px 10px;

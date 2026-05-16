@@ -20,6 +20,7 @@ export function MissionChat({ onClose }: { onClose: () => void }) {
   const population = useStore((s) => s.population);
   const mcoo = useStore((s) => s.mcoo);
   const chokepoints = useStore((s) => s.chokepoints);
+  const digiroad = useStore((s) => s.digiroad);
   const weather = useStore((s) => s.weather);
   const light = useStore((s) => s.light);
   const [brief, setBrief] = useState<MissionBrief>({});
@@ -37,6 +38,7 @@ export function MissionChat({ onClose }: { onClose: () => void }) {
       content: "Fill in the starter brief below. I will ask follow-up questions where the plan is still thin.",
     },
   ]);
+  const [planInserted, setPlanInserted] = useState(false);
   const [draft, setDraft] = useState("");
   const [pending, setPending] = useState(false);
   const [started, setStarted] = useState(false);
@@ -56,10 +58,57 @@ export function MissionChat({ onClose }: { onClose: () => void }) {
       populationEstimate: population?.totalPopulation,
       mcooCells: mcoo?.totalCells,
       chokepointCount: chokepoints?.nodes.length,
+      currentWeather: weather?.forecast[0]
+        ? {
+            temperatureC: weather.forecast[0].temperatureC,
+            windSpeedMs: weather.forecast[0].windSpeedMs,
+            precipitationMm: weather.forecast[0].precipitationMm,
+            visibilityKm: weather.forecast[0].visibilityKm,
+            cloudCoverPct: weather.forecast[0].cloudCoverPct,
+          }
+        : undefined,
       weatherHighlights: weather?.impacts.slice(0, 4).map((impact) => impact.impact) ?? [],
       lightHighlights: light.slice(0, 2).map((entry) => `${entry.date}: sunrise ${entry.sunrise}, sunset ${entry.sunset}`),
+      mobility: mcoo
+        ? {
+            goPercent: Math.round((mcoo.goCount / mcoo.totalCells) * 100),
+            slowGoPercent: Math.round((mcoo.slowGoCount / mcoo.totalCells) * 100),
+            noGoPercent: Math.round((mcoo.noGoCount / mcoo.totalCells) * 100),
+            avgElevation: mcoo.avgElevation,
+            maxSlope: mcoo.maxSlope,
+          }
+        : undefined,
+      roadNetwork: digiroad
+        ? {
+            totalRoadKm: digiroad.totalRoadKm,
+            segments: digiroad.segments.length,
+            bridges: digiroad.bridges.length,
+            restrictedBridges: digiroad.bridges.filter((bridge) => bridge.loadCapacity != null && bridge.loadCapacity < 60).length,
+            mainClasses: Object.entries(digiroad.roadClassBreakdown)
+              .sort((a, b) => b[1] - a[1])
+              .slice(0, 4)
+              .map(([roadClass, count]) => `${roadClass}: ${count}`),
+          }
+        : undefined,
+      topChokepoints: chokepoints?.nodes
+        .slice()
+        .sort((a, b) => b.normalizedScore - a.normalizedScore)
+        .slice(0, 5)
+        .map((node) => `${node.roadNames.join(" / ") || "Unnamed node"} (${Math.round(node.normalizedScore * 100)}%)`) ?? [],
+      populationCenters: population?.places
+        .slice()
+        .sort((a, b) => b.population - a.population)
+        .slice(0, 5)
+        .map((place) => `${place.name}: ${place.population}`) ?? [],
+      maritimeContacts: vessels
+        .slice(0, 8)
+        .map((vessel) => `${vessel.shipName ?? `MMSI ${vessel.mmsi}`}${vessel.destination ? ` -> ${vessel.destination}` : ""}`),
+      upcomingSatellitePasses: satellite?.passes
+        .filter((pass) => new Date(pass.startUTC) > new Date())
+        .slice(0, 6)
+        .map((pass) => `${pass.satName} (${pass.category}) at ${pass.startUTC}`) ?? [],
     };
-  }, [activeBbox, chokepoints, light, mcoo, osm, population, region, satellite, vessels, weather]);
+  }, [activeBbox, chokepoints, digiroad, light, mcoo, osm, population, region, satellite, vessels, weather]);
 
   async function submit(event: FormEvent) {
     event.preventDefault();
@@ -74,7 +123,10 @@ export function MissionChat({ onClose }: { onClose: () => void }) {
     try {
       const response = await api.chatStream(next, brief, context, setPlanningStatus, (draft) => setDraftPlan(draft.content));
       setBrief(response.brief);
-      if (response.plan) setPlan(response.plan);
+      if (response.plan) {
+        setPlan(response.plan);
+        if (!planInserted) setPlanInserted(true);
+      }
       setMessages((items) => [...items, { role: "assistant", content: response.reply }]);
     } catch {
       setMessages((items) => [
@@ -111,7 +163,10 @@ export function MissionChat({ onClose }: { onClose: () => void }) {
     try {
       const response = await api.chatStream(starterMessage, brief, context, setPlanningStatus, (draft) => setDraftPlan(draft.content));
       setBrief(response.brief);
-      if (response.plan) setPlan(response.plan);
+      if (response.plan) {
+        setPlan(response.plan);
+        if (!planInserted) setPlanInserted(true);
+      }
       setMessages((items) => [...items, { role: "assistant", content: response.reply }]);
       setStarted(true);
     } catch {
@@ -151,9 +206,14 @@ export function MissionChat({ onClose }: { onClose: () => void }) {
 
       <div className="messages">
         {messages.map((message, index) => (
-          <p className={message.role} key={`${message.role}-${index}`}>
-            {message.content}
-          </p>
+          <div className="message-block" key={`${message.role}-${index}`}>
+            <p className={message.role}>
+              {message.content}
+            </p>
+            {planInserted && plan && message.role === "user" && messages.findIndex((item) => item.role === "user") === index && (
+              <PlanSummary plan={plan} />
+            )}
+          </div>
         ))}
         {!started && (
           <form className="starter-brief-form" onSubmit={submitStarterBrief}>
@@ -203,20 +263,6 @@ export function MissionChat({ onClose }: { onClose: () => void }) {
         </div>
       )}
 
-      {plan && (
-        <div className="plan-summary">
-          <h3>Initial Plan</h3>
-          <p>{plan.summary}</p>
-          <ul>
-            {plan.recommendedApproach.map((item) => <li key={item}>{item}</li>)}
-          </ul>
-          <h3>Key Risks</h3>
-          <ul>
-            {plan.keyRisks.map((item) => <li key={item}>{item}</li>)}
-          </ul>
-        </div>
-      )}
-
       {started && (
         <form className="chat-form" onSubmit={submit}>
           <textarea
@@ -231,5 +277,21 @@ export function MissionChat({ onClose }: { onClose: () => void }) {
       )}
 
     </section>
+  );
+}
+
+function PlanSummary({ plan }: { plan: MissionPlan }) {
+  return (
+    <div className="plan-summary">
+      <h3>Initial Plan</h3>
+      <p>{plan.summary}</p>
+      <ul>
+        {plan.recommendedApproach.map((item) => <li key={item}>{item}</li>)}
+      </ul>
+      <h3>Key Risks</h3>
+      <ul>
+        {plan.keyRisks.map((item) => <li key={item}>{item}</li>)}
+      </ul>
+    </div>
   );
 }
