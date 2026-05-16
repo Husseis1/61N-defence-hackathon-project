@@ -42,14 +42,9 @@ interface N2YORadioPassResponse {
   }[];
 }
 
-interface N2YOPositionsResponse {
+interface N2YOTleResponse {
   info: { satid: number; satname: string; transactionscount: number };
-  positions?: {
-    satlatitude: number;
-    satlongitude: number;
-    sataltitude: number;
-    timestamp: number;
-  }[];
+  tle: string;
 }
 
 function apiUrl(path: string): string {
@@ -72,18 +67,13 @@ async function fetchRadioPasses(
   return (await res.json()) as N2YORadioPassResponse;
 }
 
-async function fetchPositions(
-  satId: number,
-  lat: number,
-  lon: number,
-  seconds: number,
-): Promise<N2YOPositionsResponse> {
-  const url = apiUrl(`/positions/${satId}/${lat}/${lon}/0/${seconds}/`);
+async function fetchTle(satId: number): Promise<N2YOTleResponse> {
+  const url = apiUrl(`/tle/${satId}`);
   const res = await fetch(url, {
     headers: { Accept: "application/json", "User-Agent": "ipb-automation/0.1" },
   });
-  if (!res.ok) throw new Error(`N2YO positions HTTP ${res.status}`);
-  return (await res.json()) as N2YOPositionsResponse;
+  if (!res.ok) throw new Error(`N2YO TLE HTTP ${res.status}`);
+  return (await res.json()) as N2YOTleResponse;
 }
 
 function unixToIso(ts: number): string {
@@ -95,8 +85,8 @@ export function registerSatelliteRoutes(app: Hono) {
    * GET /api/satellite/passes?bbox=...&days=3&minEl=10
    *
    * Returns predicted satellite passes over the AO center for the tracked set.
-   * Also fetches current ground-track positions (next 300s) for each satellite
-   * to display on the map.
+   * Also derives a short TLE-based ground track around now for each satellite
+   * so the map can distinguish visited path from projected trajectory.
    */
   app.get("/api/satellite/passes", async (c) => {
     const apiKey = process.env.API_KEY_N2YO;
@@ -156,23 +146,19 @@ export function registerSatelliteRoutes(app: Hono) {
         errorCount++;
       }
 
-      // Fetch current ground-track (300s = 5 minutes ahead).
+      // Derive recent and upcoming ground-track positions from the current TLE.
       try {
-        const posData = await fetchPositions(sat.id, obsLat, obsLon, 300);
-        if (posData.positions) {
-          for (const pos of posData.positions) {
-            allPositions.push({
-              satId: sat.id,
-              satName: posData.info.satname || sat.name,
-              lat: pos.satlatitude,
-              lon: pos.satlongitude,
-              alt: pos.sataltitude,
-              timestamp: unixToIso(pos.timestamp),
-            });
-          }
-        }
+        const tleData = await fetchTle(sat.id);
+        allPositions.push(
+          ...buildGroundTrack(
+            sat.id,
+            tleData.info.satname || sat.name,
+            tleData.tle,
+            new Date(),
+          ),
+        );
       } catch {
-        // Position fetch is best-effort for map display.
+        // Ground-track fetch is best-effort for map display.
       }
 
       // Small delay between satellites to avoid bursty rate-limit hits.
@@ -235,4 +221,144 @@ export function registerSatelliteRoutes(app: Hono) {
       return c.json({ error: msg }, 502);
     }
   });
+}
+
+interface TleOrbit {
+  epoch: Date;
+  inclination: number;
+  rightAscension: number;
+  eccentricity: number;
+  argumentOfPerigee: number;
+  meanAnomaly: number;
+  meanMotion: number;
+}
+
+function buildGroundTrack(
+  satId: number,
+  satName: string,
+  tle: string,
+  now: Date,
+): SatellitePosition[] {
+  const orbit = parseTle(tle);
+  const positions: SatellitePosition[] = [];
+  for (let offsetSec = -300; offsetSec <= 300; offsetSec++) {
+    const timestamp = new Date(now.getTime() + offsetSec * 1000);
+    const point = propagateKepler(orbit, timestamp);
+    positions.push({
+      satId,
+      satName,
+      lat: point.lat,
+      lon: point.lon,
+      alt: point.alt,
+      timestamp: timestamp.toISOString(),
+      phase: offsetSec < 0 ? "past" : offsetSec > 0 ? "future" : "current",
+    });
+  }
+  return positions;
+}
+
+function parseTle(tle: string): TleOrbit {
+  const [line1, line2] = tle.split(/\r?\n/);
+  if (!line1 || !line2) throw new Error("invalid TLE");
+
+  return {
+    epoch: tleEpochToDate(line1.slice(18, 32).trim()),
+    inclination: degreesToRadians(Number(line2.slice(8, 16))),
+    rightAscension: degreesToRadians(Number(line2.slice(17, 25))),
+    eccentricity: Number(`0.${line2.slice(26, 33).trim()}`),
+    argumentOfPerigee: degreesToRadians(Number(line2.slice(34, 42))),
+    meanAnomaly: degreesToRadians(Number(line2.slice(43, 51))),
+    meanMotion: Number(line2.slice(52, 63)),
+  };
+}
+
+function tleEpochToDate(epoch: string): Date {
+  const year = Number(epoch.slice(0, 2));
+  const fullYear = year >= 57 ? 1900 + year : 2000 + year;
+  const dayOfYear = Number(epoch.slice(2));
+  const jan1 = Date.UTC(fullYear, 0, 1);
+  return new Date(jan1 + (dayOfYear - 1) * 86_400_000);
+}
+
+function propagateKepler(
+  orbit: TleOrbit,
+  at: Date,
+): { lat: number; lon: number; alt: number } {
+  const mu = 398_600.4418; // km^3 / s^2
+  const earthRadiusKm = 6378.137;
+  const meanMotionRadSec = (orbit.meanMotion * 2 * Math.PI) / 86_400;
+  const semiMajorAxis = (mu / meanMotionRadSec ** 2) ** (1 / 3);
+  const elapsedSec = (at.getTime() - orbit.epoch.getTime()) / 1000;
+  const meanAnomaly = normalizeRadians(orbit.meanAnomaly + meanMotionRadSec * elapsedSec);
+  const eccentricAnomaly = solveKepler(meanAnomaly, orbit.eccentricity);
+  const trueAnomaly =
+    2 *
+    Math.atan2(
+      Math.sqrt(1 + orbit.eccentricity) * Math.sin(eccentricAnomaly / 2),
+      Math.sqrt(1 - orbit.eccentricity) * Math.cos(eccentricAnomaly / 2),
+    );
+  const radius = semiMajorAxis * (1 - orbit.eccentricity * Math.cos(eccentricAnomaly));
+
+  const orbitalX = radius * Math.cos(trueAnomaly);
+  const orbitalY = radius * Math.sin(trueAnomaly);
+  const cosO = Math.cos(orbit.rightAscension);
+  const sinO = Math.sin(orbit.rightAscension);
+  const cosI = Math.cos(orbit.inclination);
+  const sinI = Math.sin(orbit.inclination);
+  const cosW = Math.cos(orbit.argumentOfPerigee);
+  const sinW = Math.sin(orbit.argumentOfPerigee);
+
+  const eciX =
+    (cosO * cosW - sinO * sinW * cosI) * orbitalX +
+    (-cosO * sinW - sinO * cosW * cosI) * orbitalY;
+  const eciY =
+    (sinO * cosW + cosO * sinW * cosI) * orbitalX +
+    (-sinO * sinW + cosO * cosW * cosI) * orbitalY;
+  const eciZ = sinW * sinI * orbitalX + cosW * sinI * orbitalY;
+
+  const gmst = greenwichMeanSiderealTime(at);
+  const ecfX = Math.cos(gmst) * eciX + Math.sin(gmst) * eciY;
+  const ecfY = -Math.sin(gmst) * eciX + Math.cos(gmst) * eciY;
+  const lon = Math.atan2(ecfY, ecfX);
+  const lat = Math.atan2(eciZ, Math.sqrt(ecfX ** 2 + ecfY ** 2));
+  const alt = Math.sqrt(ecfX ** 2 + ecfY ** 2 + eciZ ** 2) - earthRadiusKm;
+
+  return {
+    lat: radiansToDegrees(lat),
+    lon: radiansToDegrees(lon),
+    alt: Math.round(alt * 100) / 100,
+  };
+}
+
+function solveKepler(meanAnomaly: number, eccentricity: number): number {
+  let eccentricAnomaly = meanAnomaly;
+  for (let i = 0; i < 8; i++) {
+    eccentricAnomaly -=
+      (eccentricAnomaly - eccentricity * Math.sin(eccentricAnomaly) - meanAnomaly) /
+      (1 - eccentricity * Math.cos(eccentricAnomaly));
+  }
+  return eccentricAnomaly;
+}
+
+function greenwichMeanSiderealTime(at: Date): number {
+  const julianDate = at.getTime() / 86_400_000 + 2_440_587.5;
+  const t = (julianDate - 2_451_545.0) / 36_525;
+  const degrees =
+    280.46061837 +
+    360.98564736629 * (julianDate - 2_451_545.0) +
+    0.000387933 * t ** 2 -
+    t ** 3 / 38_710_000;
+  return normalizeRadians(degreesToRadians(degrees));
+}
+
+function normalizeRadians(value: number): number {
+  return ((value % (2 * Math.PI)) + 2 * Math.PI) % (2 * Math.PI);
+}
+
+function degreesToRadians(value: number): number {
+  return (value * Math.PI) / 180;
+}
+
+function radiansToDegrees(value: number): number {
+  return (value * 180) / Math.PI;
 }

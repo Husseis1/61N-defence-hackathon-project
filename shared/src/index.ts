@@ -189,6 +189,7 @@ export interface SatellitePosition {
   lon: number;
   alt: number;
   timestamp: string;
+  phase: "past" | "current" | "future";
 }
 
 /** Full satellite analysis result from the backend. */

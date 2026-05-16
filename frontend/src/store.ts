@@ -43,6 +43,11 @@ export interface VisibleLayers {
   terrain3d: boolean;
 }
 
+export interface VisibleSatelliteLayers {
+  path: boolean;
+  trajectory: boolean;
+}
+
 export type AnalysisMode = "preset" | "custom";
 
 interface AppState {
@@ -66,6 +71,8 @@ interface AppState {
 
   layers: VisibleLayers;
   toggleLayer: (l: LayerId) => void;
+  satelliteLayers: VisibleSatelliteLayers;
+  toggleSatelliteLayer: (l: keyof VisibleSatelliteLayers) => void;
 
   osm: Partial<Record<LayerId, OsmFeatureCollection>>;
   setOsm: (l: LayerId, fc: OsmFeatureCollection) => void;
@@ -129,6 +136,12 @@ export const useStore = create<AppState>((set) => ({
   },
   toggleLayer: (l) =>
     set((s) => ({ layers: { ...s.layers, [l]: !s.layers[l] } })),
+  satelliteLayers: {
+    path: true,
+    trajectory: false,
+  },
+  toggleSatelliteLayer: (l) =>
+    set((s) => ({ satelliteLayers: { ...s.satelliteLayers, [l]: !s.satelliteLayers[l] } })),
 
   osm: {},
   setOsm: (l, fc) => set((s) => ({ osm: { ...s.osm, [l]: fc } })),

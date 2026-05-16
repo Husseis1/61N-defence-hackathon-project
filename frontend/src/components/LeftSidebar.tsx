@@ -19,6 +19,8 @@ const LAYERS: { id: LayerId; label: string; group: string }[] = [
 export function LeftSidebar() {
   const layers = useStore((s) => s.layers);
   const toggleLayer = useStore((s) => s.toggleLayer);
+  const satelliteLayers = useStore((s) => s.satelliteLayers);
+  const toggleSatelliteLayer = useStore((s) => s.toggleSatelliteLayer);
   const osm = useStore((s) => s.osm);
   const vessels = useStore((s) => s.vessels);
   const satellite = useStore((s) => s.satellite);
@@ -94,15 +96,39 @@ export function LeftSidebar() {
               {group}
             </div>
             {LAYERS.filter((l) => l.group === group).map((l) => (
-              <label key={l.id} className="layer-toggle">
-                <input
-                  type="checkbox"
-                  checked={layers[l.id]}
-                  onChange={() => toggleLayer(l.id)}
-                  disabled={l.id === "terrain3d"}
-                />
-                <span>{l.label}</span>
-              </label>
+              <div key={l.id}>
+                <label className="layer-toggle">
+                  <input
+                    type="checkbox"
+                    checked={layers[l.id]}
+                    onChange={() => toggleLayer(l.id)}
+                    disabled={l.id === "terrain3d"}
+                  />
+                  <span>{l.label}</span>
+                </label>
+                {l.id === "satellites" && (
+                  <div className="layer-subtoggles">
+                    <label className="layer-toggle sublayer-toggle">
+                      <input
+                        type="checkbox"
+                        checked={satelliteLayers.path}
+                        onChange={() => toggleSatelliteLayer("path")}
+                        disabled={!layers.satellites}
+                      />
+                      <span>Path</span>
+                    </label>
+                    <label className="layer-toggle sublayer-toggle">
+                      <input
+                        type="checkbox"
+                        checked={satelliteLayers.trajectory}
+                        onChange={() => toggleSatelliteLayer("trajectory")}
+                        disabled={!layers.satellites}
+                      />
+                      <span>Projected trajectory</span>
+                    </label>
+                  </div>
+                )}
+              </div>
             ))}
           </div>
         ))}

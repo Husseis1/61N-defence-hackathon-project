@@ -122,6 +122,19 @@ body,
   cursor: pointer;
 }
 
+.layer-subtoggles {
+  margin-left: 20px;
+}
+
+.sublayer-toggle {
+  color: var(--text-dim);
+  font-size: 12px;
+}
+
+.sublayer-toggle input:disabled + span {
+  opacity: 0.5;
+}
+
 .source-row {
   display: flex;
   justify-content: space-between;

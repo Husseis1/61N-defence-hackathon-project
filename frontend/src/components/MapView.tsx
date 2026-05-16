@@ -21,6 +21,7 @@ export function MapView() {
 
   const region = useStore((s) => s.region);
   const layers = useStore((s) => s.layers);
+  const satelliteLayers = useStore((s) => s.satelliteLayers);
   const osm = useStore((s) => s.osm);
   const vessels = useStore((s) => s.vessels);
   const satellite = useStore((s) => s.satellite);
@@ -284,41 +285,81 @@ export function MapView() {
       if (!arr) { arr = []; tracksBySat.set(pos.satId, arr); }
       arr.push(pos);
     }
-    const trackSegments = Array.from(tracksBySat.entries()).flatMap(([satId, positions]) =>
-      positions.slice(0, -1).map((pos, index) => ({
-        satId,
-        satName: pos.satName,
-        path: [
-          [pos.lon, pos.lat],
-          [positions[index + 1].lon, positions[index + 1].lat],
-        ] as [number, number][],
-        fade: 1 - index / Math.max(1, positions.length - 1),
-      })),
+    const { trackSegments, projectedSegments } = Array.from(tracksBySat.entries()).reduce(
+      (out, [satId, positions]) => {
+        const pastPositions = positions.filter((pos) => pos.phase === "past" || pos.phase === "current");
+        const futurePositions = positions.filter(
+          (pos) => pos.phase === "current" || pos.phase === "future",
+        );
+        out.trackSegments.push(...buildSatelliteSegments(satId, pastPositions, "toward-end"));
+        out.projectedSegments.push(
+          ...buildSatelliteSegments(satId, futurePositions, "from-start").filter(
+            (_, index) => index % 30 < 18,
+          ),
+        );
+        return out;
+      },
+      {
+        trackSegments: [] as SatelliteTrackSegment[],
+        projectedSegments: [] as SatelliteTrackSegment[],
+      },
     );
-    const currentPositions = Array.from(tracksBySat.values()).map((arr) => arr[0]);
+    const currentPositions = Array.from(tracksBySat.values())
+      .map((arr) => arr.find((pos) => pos.phase === "current"))
+      .filter((pos): pos is SatellitePosition => pos != null);
     return [
-      new PathLayer({
-        id: "satellite-track-glow",
-        data: trackSegments,
-        getPath: (d) => d.path as [number, number][],
-        getColor: (d) => withAlpha(satTrackColor(d.satName), trackGlowAlpha(d.fade)),
-        getWidth: 7,
-        widthMinPixels: 5,
-        pickable: false,
-        jointRounded: true,
-        capRounded: true,
-      }),
-      new PathLayer({
-        id: "satellite-tracks",
-        data: trackSegments,
-        getPath: (d) => d.path as [number, number][],
-        getColor: (d) => withAlpha(satTrackColor(d.satName), trackAlpha(d.fade)),
-        getWidth: 2,
-        widthMinPixels: 2,
-        pickable: true,
-        jointRounded: true,
-        capRounded: true,
-      }),
+      ...(satelliteLayers.path
+        ? [
+            new PathLayer({
+              id: "satellite-track-glow",
+              data: trackSegments,
+              getPath: (d) => d.path as [number, number][],
+              getColor: (d) => withAlpha(satTrackColor(d.satName), trackGlowAlpha(d.fade)),
+              getWidth: 7,
+              widthMinPixels: 5,
+              pickable: false,
+              jointRounded: true,
+              capRounded: true,
+            }),
+            new PathLayer({
+              id: "satellite-tracks",
+              data: trackSegments,
+              getPath: (d) => d.path as [number, number][],
+              getColor: (d) => withAlpha(satTrackColor(d.satName), trackAlpha(d.fade)),
+              getWidth: 2,
+              widthMinPixels: 2,
+              pickable: true,
+              jointRounded: true,
+              capRounded: true,
+            }),
+          ]
+        : []),
+      ...(satelliteLayers.trajectory
+        ? [
+            new PathLayer({
+              id: "satellite-projected-trajectory-glow",
+              data: projectedSegments,
+              getPath: (d) => d.path as [number, number][],
+              getColor: (d) => withAlpha(satTrackColor(d.satName), projectedTrackGlowAlpha(d.fade)),
+              getWidth: 7,
+              widthMinPixels: 5,
+              pickable: false,
+              jointRounded: true,
+              capRounded: true,
+            }),
+            new PathLayer({
+              id: "satellite-projected-trajectory",
+              data: projectedSegments,
+              getPath: (d) => d.path as [number, number][],
+              getColor: (d) => withAlpha(satTrackColor(d.satName), projectedTrackAlpha(d.fade)),
+              getWidth: 2,
+              widthMinPixels: 2,
+              pickable: false,
+              jointRounded: true,
+              capRounded: true,
+            }),
+          ]
+        : []),
       new ScatterplotLayer({
         id: "satellite-marker-halo",
         data: currentPositions,
@@ -363,7 +404,7 @@ export function MapView() {
         pickable: false,
       }),
     ];
-  }, [layers.satellites, satellite]);
+  }, [layers.satellites, satelliteLayers.path, satelliteLayers.trajectory, satellite]);
 
   const digiroadLayers = useMemo(() => {
     if (!(layers.digiroad && digiroad)) return [];
@@ -572,11 +613,45 @@ function trackGlowAlpha(fade: number): number {
   return Math.round(2 + 78 * fade ** 2);
 }
 
+function projectedTrackAlpha(fade: number): number {
+  return Math.round(35 + 185 * fade ** 2);
+}
+
+function projectedTrackGlowAlpha(fade: number): number {
+  return Math.round(10 + 70 * fade ** 2);
+}
+
 function shortSatelliteName(name: string): string {
   return name
     .replace(/\s*\([^)]*\)\s*/g, " ")
     .replace(/^SPACE STATION$/i, "ISS")
     .trim();
+}
+
+interface SatelliteTrackSegment {
+  satId: number;
+  satName: string;
+  path: [number, number][];
+  fade: number;
+}
+
+function buildSatelliteSegments(
+  satId: number,
+  positions: SatellitePosition[],
+  fadeDirection: "from-start" | "toward-end",
+): SatelliteTrackSegment[] {
+  return positions.slice(0, -1).map((pos, index) => ({
+    satId,
+    satName: pos.satName,
+    path: [
+      [pos.lon, pos.lat],
+      [positions[index + 1].lon, positions[index + 1].lat],
+    ],
+    fade:
+      fadeDirection === "from-start"
+        ? 1 - index / Math.max(1, positions.length - 1)
+        : (index + 1) / Math.max(1, positions.length - 1),
+  }));
 }
 
 function mcooColor(c: string): [number, number, number, number] {
