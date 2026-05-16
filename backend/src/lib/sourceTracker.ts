@@ -113,3 +113,13 @@ sourceTracker.register({
   name: "OpenCellID (cell tower locations)",
   category: "telecom",
 });
+sourceTracker.register({
+  id: "osm-roads",
+  name: "OpenStreetMap Roads (global fallback)",
+  category: "infrastructure",
+});
+sourceTracker.register({
+  id: "digitraffic-marine",
+  name: "Digitraffic Marine (Baltic AIS fallback)",
+  category: "maritime",
+});

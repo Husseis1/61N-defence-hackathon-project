@@ -1,5 +1,5 @@
-import { useEffect, useMemo, useRef, useState } from "react";
-import maplibregl, { type Map as MlMap } from "maplibre-gl";
+import { useEffect, useMemo, useRef, useState, useCallback } from "react";
+import maplibregl, { Map as MlMap } from "maplibre-gl";
 import { MapboxOverlay } from "@deck.gl/mapbox";
 import { GeoJsonLayer, IconLayer, ScatterplotLayer, PathLayer, PolygonLayer, TextLayer } from "@deck.gl/layers";
 import { HeatmapLayer } from "@deck.gl/aggregation-layers";
@@ -9,39 +9,81 @@ import MapboxDraw from "@mapbox/mapbox-gl-draw";
 import "@mapbox/mapbox-gl-draw/dist/mapbox-gl-draw.css";
 import * as turf from "@turf/turf";
 import Supercluster from "supercluster";
+import ms from "milsymbol";
 import type { Feature, FeatureCollection, Polygon } from "geojson";
-import type { AisTrackPoint, AisVessel, BBox, CellTower, ChokepointEdge, ChokepointNode, DigiroadBridge, DigiroadSegment, DigiroadTunnel, RailSegment, RailStation, McooCell, PopulatedPlace, SatellitePosition, RadioType } from "@ipb/shared";
+import type { AisTrackPoint, AisVessel, BBox, CellTower, ChokepointEdge, ChokepointNode, DigiroadBridge, DigiroadSegment, DigiroadTunnel, FlightState, MilitaryUnit, RailSegment, RailStation, McooCell, PopulatedPlace, SatellitePosition, RadioType } from "@ipb/shared";
 import { useStore, REGION_PRESETS, towerKey } from "../store";
 import { api } from "../api";
+import type { ViewshedCell } from "../api";
+import { FINNISH_UNIT_TYPES, ECHELON_LABELS, AFFILIATION_EMOJI } from "../data/finnishUnitTypes";
 
-/** OpenFreeMap vector style (no token). */
-const OPENFREEMAP_STYLE_URL = "https://tiles.openfreemap.org/styles/liberty";
-/** Global RGB DEM tiles for `setTerrain` (Mapbox-style terrain-RGB encoding). */
-const TERRAIN_SOURCE_ID = "ipb-terrain-dem";
-const TERRAIN_TILES = ["https://demotiles.maplibre.org/terrain-tiles/{z}/{x}/{y}.png"] as const;
-/** Liberty style layer ids for OpenMapTiles `building` polygons / extrusions. */
-const BASEMAP_BUILDING_LAYER_IDS = ["building", "building-3d"] as const;
+const STYLE_URL = "https://tiles.openfreemap.org/styles/liberty";
 
-function applyBasemapBuildings(map: MlMap, enabled: boolean) {
-  for (const layerId of BASEMAP_BUILDING_LAYER_IDS) {
-    if (!map.getLayer(layerId)) continue;
-    try {
-      if (enabled) {
-        map.setLayoutProperty(layerId, "visibility", "visible");
-        // Default Liberty uses z13–14; presets are often ~z7–8, so widen slightly so extrusions appear as soon as tiles include buildings.
-        if (layerId === "building") {
-          map.setLayerZoomRange(layerId, 12, 14);
-        } else {
-          map.setLayerZoomRange(layerId, 13, 24);
-        }
-      } else {
-        map.setLayoutProperty(layerId, "visibility", "none");
-      }
-    } catch {
-      /* style without these layers */
-    }
-  }
-}
+/**
+ * MapLibre-compatible draw styles.
+ * The mapbox-gl-draw v1.5 default theme uses `step`/`case` expressions in
+ * `line-dasharray` which MapLibre's stricter validator rejects.  We replace
+ * every dasharray with a plain static array.
+ */
+const MAPLIBRE_DRAW_STYLES: object[] = [
+  { id: "gl-draw-polygon-fill-inactive", type: "fill",
+    filter: ["all", ["==", "active", "false"], ["==", "$type", "Polygon"], ["!=", "mode", "static"]],
+    paint: { "fill-color": "#3bb2d0", "fill-outline-color": "#3bb2d0", "fill-opacity": 0.1 } },
+  { id: "gl-draw-polygon-fill-active", type: "fill",
+    filter: ["all", ["==", "active", "true"], ["==", "$type", "Polygon"]],
+    paint: { "fill-color": "#fbb03b", "fill-outline-color": "#fbb03b", "fill-opacity": 0.1 } },
+  { id: "gl-draw-polygon-midpoint", type: "circle",
+    filter: ["all", ["==", "$type", "Point"], ["==", "meta", "midpoint"]],
+    paint: { "circle-radius": 3, "circle-color": "#fbb03b" } },
+  { id: "gl-draw-polygon-stroke-inactive", type: "line",
+    filter: ["all", ["==", "active", "false"], ["==", "$type", "Polygon"], ["!=", "mode", "static"]],
+    layout: { "line-cap": "round", "line-join": "round" },
+    paint: { "line-color": "#3bb2d0", "line-width": 2 } },
+  { id: "gl-draw-polygon-stroke-active", type: "line",
+    filter: ["all", ["==", "active", "true"], ["==", "$type", "Polygon"]],
+    layout: { "line-cap": "round", "line-join": "round" },
+    paint: { "line-color": "#fbb03b", "line-dasharray": [0.2, 2], "line-width": 2 } },
+  { id: "gl-draw-line-inactive", type: "line",
+    filter: ["all", ["==", "active", "false"], ["==", "$type", "LineString"], ["!=", "mode", "static"]],
+    layout: { "line-cap": "round", "line-join": "round" },
+    paint: { "line-color": "#3bb2d0", "line-width": 2 } },
+  { id: "gl-draw-line-active", type: "line",
+    filter: ["all", ["==", "active", "true"], ["==", "$type", "LineString"]],
+    layout: { "line-cap": "round", "line-join": "round" },
+    paint: { "line-color": "#fbb03b", "line-dasharray": [0.2, 2], "line-width": 2 } },
+  { id: "gl-draw-polygon-and-line-vertex-stroke-inactive", type: "circle",
+    filter: ["all", ["==", "meta", "vertex"], ["==", "$type", "Point"], ["!=", "mode", "static"]],
+    paint: { "circle-radius": 5, "circle-color": "#fff" } },
+  { id: "gl-draw-polygon-and-line-vertex-inactive", type: "circle",
+    filter: ["all", ["==", "meta", "vertex"], ["==", "$type", "Point"], ["!=", "mode", "static"]],
+    paint: { "circle-radius": 3, "circle-color": "#fbb03b" } },
+  { id: "gl-draw-point-point-stroke-inactive", type: "circle",
+    filter: ["all", ["==", "active", "false"], ["==", "$type", "Point"], ["==", "meta", "feature"], ["!=", "mode", "static"]],
+    paint: { "circle-radius": 5, "circle-opacity": 1, "circle-color": "#fff" } },
+  { id: "gl-draw-point-inactive", type: "circle",
+    filter: ["all", ["==", "active", "false"], ["==", "$type", "Point"], ["==", "meta", "feature"], ["!=", "mode", "static"]],
+    paint: { "circle-radius": 3, "circle-color": "#3bb2d0" } },
+  { id: "gl-draw-point-stroke-active", type: "circle",
+    filter: ["all", ["==", "$type", "Point"], ["==", "active", "true"], ["!=", "meta", "midpoint"]],
+    paint: { "circle-radius": 7, "circle-color": "#fff" } },
+  { id: "gl-draw-point-active", type: "circle",
+    filter: ["all", ["==", "$type", "Point"], ["!=", "meta", "midpoint"], ["==", "active", "true"]],
+    paint: { "circle-radius": 5, "circle-color": "#fbb03b" } },
+  { id: "gl-draw-polygon-fill-static", type: "fill",
+    filter: ["all", ["==", "mode", "static"], ["==", "$type", "Polygon"]],
+    paint: { "fill-color": "#404040", "fill-outline-color": "#404040", "fill-opacity": 0.1 } },
+  { id: "gl-draw-polygon-stroke-static", type: "line",
+    filter: ["all", ["==", "mode", "static"], ["==", "$type", "Polygon"]],
+    layout: { "line-cap": "round", "line-join": "round" },
+    paint: { "line-color": "#404040", "line-width": 2 } },
+  { id: "gl-draw-line-static", type: "line",
+    filter: ["all", ["==", "mode", "static"], ["==", "$type", "LineString"]],
+    layout: { "line-cap": "round", "line-join": "round" },
+    paint: { "line-color": "#404040", "line-width": 2 } },
+  { id: "gl-draw-point-static", type: "circle",
+    filter: ["all", ["==", "mode", "static"], ["==", "$type", "Point"]],
+    paint: { "circle-radius": 5, "circle-color": "#404040" } },
+];
 
 export function MapView() {
   const containerRef = useRef<HTMLDivElement | null>(null);
@@ -57,6 +99,7 @@ export function MapView() {
   const roadNetworkLayers = useStore((s) => s.roadNetworkLayers);
   const osm = useStore((s) => s.osm);
   const vessels = useStore((s) => s.vessels);
+  const flights = useStore((s) => s.flights);
   const satellite = useStore((s) => s.satellite);
   const population = useStore((s) => s.population);
   const mcoo = useStore((s) => s.mcoo);
@@ -68,40 +111,41 @@ export function MapView() {
   const toggleTowerSelection = useStore((s) => s.toggleTowerSelection);
   const clearTowerSelection = useStore((s) => s.clearTowerSelection);
   const analysisMode = useStore((s) => s.analysisMode);
+  const customAoPolygon = useStore((s) => s.customAoPolygon);
   const setCustomAoPolygon = useStore((s) => s.setCustomAoPolygon);
   const setActiveBbox = useStore((s) => s.setActiveBbox);
   const setAnalysisMode = useStore((s) => s.setAnalysisMode);
-  const mapViewMode = useStore((s) => s.mapViewMode);
+  const viewshed = useStore((s) => s.viewshed);
+  const setViewshed = useStore((s) => s.setViewshed);
+  const viewshedLoading = useStore((s) => s.viewshedLoading);
+  const setViewshedLoading = useStore((s) => s.setViewshedLoading);
+  const units = useStore((s) => s.units);
+  const unitsVisible = useStore((s) => s.unitsVisible);
+  const unitPlacementPending = useStore((s) => s.unitPlacementPending);
 
   const [mcooZoomOk, setMcooZoomOk] = useState(true);
   const [clusterZoom, setClusterZoom] = useState(8);
   const [mapZoom, setMapZoom] = useState(REGION_PRESETS[region].zoom);
+  const [isDrawing, setIsDrawing] = useState(false);
 
   // Refs for debounced viewport-based MCOO refetch.
   const mcooTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const mcooVersionRef = useRef(0);
+  const lastMcooBboxRef = useRef<[number, number, number, number] | null>(null);
   const zoomRef = useRef(8);
   /** Set to true by deck.gl layer onClick; consumed by map click handler to skip clear. */
   const deckClickedRef = useRef(false);
 
-  // Initialize / swap map: MapLibre flat vs MapLibre + terrain DEM + fog (3D).
+  // Initialize the map once.
   useEffect(() => {
-    const container = containerRef.current;
-    if (!container) return;
-
-    const preset = REGION_PRESETS[useStore.getState().region];
-    const isTerrain = mapViewMode === "terrain";
-
+    if (!containerRef.current || mapRef.current) return;
+    const preset = REGION_PRESETS[region];
     const map = new maplibregl.Map({
-      container,
-      style: OPENFREEMAP_STYLE_URL,
+      container: containerRef.current,
+      style: STYLE_URL,
       center: preset.center,
-      zoom: isTerrain ? Math.min(preset.zoom + 2, 14) : preset.zoom,
-      pitch: isTerrain ? 48 : 0,
-      bearing: isTerrain ? -24 : 0,
-      maxPitch: 85,
+      zoom: preset.zoom,
     });
-
     map.addControl(new maplibregl.NavigationControl({ visualizePitch: true }), "top-right");
     map.addControl(new maplibregl.ScaleControl({ unit: "metric" }), "bottom-left");
 
@@ -139,6 +183,23 @@ export function MapView() {
             style: {},
           };
         }
+        // Military unit tooltip
+        if (layer.id === "military-units") {
+          const u = object as MilitaryUnit;
+          const unitType = FINNISH_UNIT_TYPES.find((t) => t.key === u.unitTypeKey);
+          const emoji = AFFILIATION_EMOJI[u.affiliation] ?? "⚪";
+          return {
+            html: `<div class="deck-tooltip-content">
+              <div class="deck-tooltip-title">${emoji} ${u.label || unitType?.finnishName || "Unit"}</div>
+              <div><b>Type:</b> ${unitType?.finnishName ?? u.unitTypeKey} (${unitType?.englishName ?? ""})</div>
+              <div><b>Affiliation:</b> ${u.affiliation}</div>
+              <div><b>Echelon:</b> ${ECHELON_LABELS[u.echelon] ?? u.echelon}</div>
+              <div style="color:#93a4c1;font-size:10px;margin-top:4px">${u.lat.toFixed(4)}°N ${u.lon.toFixed(4)}°E</div>
+              <div style="color:#93a4c1;font-size:10px">Right-click to remove</div>
+            </div>`,
+            style: {},
+          };
+        }
         return mapTooltip({ object, layer });
       },
     });
@@ -148,8 +209,21 @@ export function MapView() {
     const draw = new MapboxDraw({
       displayControlsDefault: false,
       controls: { polygon: true, trash: true },
+      // Required for MapLibre GL JS compatibility
+      mapboxgl: maplibregl as unknown,
+      // Override default styles — the v1.5 defaults use `step`/`case` expressions
+      // in line-dasharray which MapLibre rejects; these use static arrays instead.
+      styles: MAPLIBRE_DRAW_STYLES,
     });
     map.addControl(draw as unknown as maplibregl.IControl, "top-left");
+
+    // Add tooltip to draw control buttons for discoverability
+    requestAnimationFrame(() => {
+      const polyBtn = document.querySelector(".mapbox-gl-draw_polygon");
+      if (polyBtn) polyBtn.setAttribute("title", "Draw custom Area of Operations");
+      const trashBtn = document.querySelector(".mapbox-gl-draw_trash");
+      if (trashBtn) trashBtn.setAttribute("title", "Delete drawn polygon");
+    });
 
     function handleDrawChange() {
       const fc = draw.getAll();
@@ -157,12 +231,16 @@ export function MapView() {
         const poly = fc.features[fc.features.length - 1] as Feature<Polygon>;
         // Delete any older polygons, keep only the latest.
         for (let i = 0; i < fc.features.length - 1; i++) {
-          draw.delete(fc.features[i].id as string);
+          const fid = fc.features[i].id;
+          if (fid != null) draw.delete(String(fid));
         }
         useStore.getState().setCustomAoPolygon(poly);
-        const bbox = turf.bbox(poly) as BBox;
+        // AOI = AO + 10 km buffer (IPB doctrine: AOI always larger than AO)
+        const aoiPoly = turf.buffer(poly, 10, { units: "kilometers" });
+        const bbox = (aoiPoly ? turf.bbox(aoiPoly) : turf.bbox(poly)) as BBox;
         useStore.getState().setActiveBbox(bbox);
         useStore.getState().setAnalysisMode("custom");
+        useStore.getState().triggerAnalysis();
       }
     }
 
@@ -180,15 +258,44 @@ export function MapView() {
     map.on("draw.create", handleDrawChange);
     map.on("draw.update", handleDrawChange);
     map.on("draw.delete", handleDrawDelete);
+    // Track draw mode so we can show a hint banner
+    map.on("draw.modechange", (e: { mode: string }) => {
+      setIsDrawing(e.mode === "draw_polygon");
+    });
 
-    // Clear cell tower selection when clicking empty map area
-    map.on("click", () => {
+    // Clear cell tower selection when clicking empty map area; also handles unit placement
+    map.on("click", (e) => {
       // If a deck.gl layer handled this click, skip clearing.
       if (deckClickedRef.current) {
         deckClickedRef.current = false;
         return;
       }
-      useStore.getState().clearTowerSelection();
+      const st = useStore.getState();
+      // Unit placement mode: drop a unit at the clicked location
+      if (st.unitPlacementPending) {
+        st.addUnit({
+          ...st.unitPlacementPending,
+          id: crypto.randomUUID(),
+          lon: e.lngLat.lng,
+          lat: e.lngLat.lat,
+        });
+        // Keep placement mode active so user can place multiple units
+        return;
+      }
+      st.clearTowerSelection();
+    });
+
+    // Right-click → viewshed analysis from this point
+    map.on("contextmenu", (e) => {
+      e.preventDefault();
+      const { lng, lat } = e.lngLat;
+      const st = useStore.getState();
+      st.setViewshedLoading(true);
+      st.setViewshed(null);
+      api.viewshed(lat, lng, 5000, 2).then(
+        (v) => { st.setViewshed(v); st.setViewshedLoading(false); },
+        () => { st.setViewshedLoading(false); },
+      );
     });
 
     map.on("zoom", () => {
@@ -204,15 +311,25 @@ export function MapView() {
       const zoom = map.getZoom();
       if (zoom < 7) return;
       const bounds = map.getBounds();
-      if (!bounds) return;
       const sw = bounds.getSouthWest();
       const ne = bounds.getNorthEast();
       const bbox: BBox = [sw.lng, sw.lat, ne.lng, ne.lat];
+
+      // Skip if viewport hasn't meaningfully changed (>20% shift)
+      const prev = lastMcooBboxRef.current;
+      if (prev) {
+        const pLatSpan = prev[3] - prev[1];
+        const pLonSpan = prev[2] - prev[0];
+        const latShift = Math.abs((bbox[1] + bbox[3]) / 2 - (prev[1] + prev[3]) / 2);
+        const lonShift = Math.abs((bbox[0] + bbox[2]) / 2 - (prev[0] + prev[2]) / 2);
+        if (latShift < pLatSpan * 0.2 && lonShift < pLonSpan * 0.2) return;
+      }
 
       const latSpan = ne.lat - sw.lat;
       const lonSpan = ne.lng - sw.lng;
       const resolution = mcooResolution(zoom, latSpan, lonSpan);
 
+      lastMcooBboxRef.current = bbox as [number, number, number, number];
       const ver = ++mcooVersionRef.current;
       api.mcoo(bbox, resolution)
         .then((data) => { if (ver === mcooVersionRef.current) setMcoo(data); })
@@ -221,42 +338,8 @@ export function MapView() {
 
     map.on("moveend", () => {
       if (mcooTimerRef.current) clearTimeout(mcooTimerRef.current);
-      mcooTimerRef.current = setTimeout(refreshMcoo, 800);
+      mcooTimerRef.current = setTimeout(refreshMcoo, 2000);
     });
-
-    function applyTerrain() {
-      if (!isTerrain) return;
-      if (map.getSource(TERRAIN_SOURCE_ID)) return;
-      // Do not call setFog here: incorrect fog with some styles fills the screen black.
-      map.addSource(TERRAIN_SOURCE_ID, {
-        type: "raster-dem",
-        tiles: [...TERRAIN_TILES],
-        tileSize: 256,
-        maxzoom: 12,
-        encoding: "mapbox",
-        attribution: '<a href="https://earth.jaxa.jp/">AW3D30 (JAXA)</a> via MapLibre demotiles',
-      });
-      const exaggeration = useStore.getState().layers.terrain3d ? 2 : 1.35;
-      map.setTerrain({ source: TERRAIN_SOURCE_ID, exaggeration });
-    }
-
-    function onStyleReady() {
-      try {
-        applyTerrain();
-      } catch {
-        /* terrain not supported or style conflict */
-      }
-      applyBasemapBuildings(map, useStore.getState().layers.buildings);
-    }
-
-    // Wait until the base style has painted; applying terrain too early can glitch with vector styles.
-    if (map.isStyleLoaded()) {
-      map.once("idle", onStyleReady);
-    } else {
-      map.once("style.load", () => {
-        map.once("idle", onStyleReady);
-      });
-    }
 
     mapRef.current = map;
     overlayRef.current = overlay;
@@ -269,29 +352,8 @@ export function MapView() {
       overlayRef.current = null;
       drawRef.current = null;
     };
-  }, [mapViewMode]);
-
-  // Terrain exaggeration (sidebar) when 3D terrain mode is active.
-  useEffect(() => {
-    const map = mapRef.current;
-    if (!map || mapViewMode !== "terrain") return;
-    if (!map.isStyleLoaded() || !map.getSource(TERRAIN_SOURCE_ID)) return;
-    try {
-      map.setTerrain({
-        source: TERRAIN_SOURCE_ID,
-        exaggeration: layers.terrain3d ? 2 : 1.35,
-      });
-    } catch {
-      /* ignore */
-    }
-  }, [layers.terrain3d, mapViewMode]);
-
-  // Liberty includes 3D buildings only from ~zoom 13–14; widen slightly and allow hiding.
-  useEffect(() => {
-    const map = mapRef.current;
-    if (!map?.isStyleLoaded()) return;
-    applyBasemapBuildings(map, layers.buildings);
-  }, [layers.buildings]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   // Fly to new region when the user changes presets; clear drawn polygon.
   useEffect(() => {
@@ -299,26 +361,10 @@ export function MapView() {
     if (!map) return;
     if (analysisMode === "preset") {
       const preset = REGION_PRESETS[region];
-      if (useStore.getState().mapViewMode === "terrain") {
-        map.flyTo({
-          center: preset.center,
-          zoom: Math.min(preset.zoom + 2, 14),
-          pitch: 48,
-          bearing: -24,
-          essential: true,
-        });
-      } else {
-        map.flyTo({
-          center: preset.center,
-          zoom: preset.zoom,
-          pitch: 0,
-          bearing: 0,
-          essential: true,
-        });
-      }
+      map.flyTo({ center: preset.center, zoom: preset.zoom, essential: true });
       drawRef.current?.deleteAll();
     }
-  }, [region, analysisMode, mapViewMode]);
+  }, [region, analysisMode]);
 
   // ── Memoised per-dataset deck.gl layers ────────────────────────
   // Each layer group only rebuilds when its own data changes, so AIS
@@ -387,23 +433,20 @@ export function MapView() {
         }),
       );
     }
-    if (osm.tunnels) {
-      const tunnelSegments = tunnelPathSegments(osm.tunnels as FeatureCollection);
-      if (tunnelSegments.length > 0) {
-        out.push(
-          new PathLayer({
-            id: "osm-tunnels",
-            data: tunnelSegments,
-            getPath: (d) => d.path,
-            getColor: [55, 188, 252, 228],
-            getWidth: 4,
-            widthMinPixels: 2,
-            pickable: true,
-            jointRounded: true,
-            capRounded: true,
-          }),
-        );
-      }
+    if (layers.waterways && osm.waterways) {
+      out.push(
+        new GeoJsonLayer({
+          id: "osm-waterways",
+          data: osm.waterways as FeatureCollection,
+          stroked: true,
+          filled: false,
+          getLineColor: (f: Feature) => waterwayColor(f.properties),
+          getLineWidth: (f: Feature) => waterwayWidth(f.properties),
+          lineWidthMinPixels: 1,
+          lineWidthMaxPixels: 8,
+          pickable: true,
+        }),
+      );
     }
     if (layers.infrastructure && osm.infrastructure) {
       // Filter features by facility sub-layer toggles
@@ -415,6 +458,8 @@ export function MapView() {
         if (p?.amenity === "fire_station") return facilityLayers.fire;
         if (p?.aeroway === "aerodrome") return facilityLayers.airports;
         if (p?.man_made === "communications_tower") return facilityLayers.comms;
+        if (p?.amenity === "drinking_water" || p?.man_made === "water_tower" || p?.man_made === "water_works" || p?.man_made === "reservoir_covered") return facilityLayers.water;
+        if (p?.military) return facilityLayers.military;
         if (p?.power) return facilityLayers.power;
         return true;
       };
@@ -498,6 +543,7 @@ export function MapView() {
     return out;
   }, [
     layers.landuse,
+    layers.waterways,
     layers.infrastructure,
     facilityLayers,
     osm,
@@ -579,6 +625,45 @@ export function MapView() {
       }),
     ];
   }, [layers.ais, maritimeLayers.path, maritimeLayers.trajectory, vessels]);
+
+  const flightLayers = useMemo(() => {
+    if (!layers.flights || !flights.length) return [];
+    // Track paths for flights that have history
+    const flightsWithTrack = flights.filter((f) => f.track && f.track.length > 1);
+    return [
+      ...(flightsWithTrack.length > 0
+        ? [
+            new PathLayer({
+              id: "flight-tracks",
+              data: flightsWithTrack,
+              getPath: (f) => f.track!.map((p: { lon: number; lat: number }) => [p.lon, p.lat] as [number, number]),
+              getColor: [0, 180, 255, 100],
+              getWidth: 2,
+              widthMinPixels: 1,
+              pickable: false,
+              jointRounded: true,
+              capRounded: true,
+            }),
+          ]
+        : []),
+      new IconLayer({
+        id: "flight-icons",
+        data: flights,
+        getPosition: (f) => [f.lon, f.lat] as [number, number],
+        getIcon: () => "aircraft",
+        getColor: (f) => f.onGround ? [150, 150, 150, 200] as [number, number, number, number] : [0, 180, 255, 255] as [number, number, number, number],
+        getSize: 24,
+        sizeMinPixels: 18,
+        sizeMaxPixels: 32,
+        getAngle: (f) => -(f.trueTrack ?? 0),
+        iconAtlas: AIRCRAFT_ICON_ATLAS,
+        iconMapping: {
+          aircraft: { x: 0, y: 0, width: 64, height: 64, mask: true },
+        },
+        pickable: true,
+      }),
+    ];
+  }, [layers.flights, flights]);
 
   const satLayers = useMemo(() => {
     if (!(layers.satellites && satellite?.positions.length)) return [];
@@ -999,13 +1084,7 @@ export function MapView() {
             if (!object || !mapRef.current) return;
             deckClickedRef.current = true;
             const expZoom = towerClusterIndex.getClusterExpansionZoom(object.clusterId);
-            const oblique = useStore.getState().mapViewMode === "terrain";
-            mapRef.current.flyTo({
-              center: [object.lon, object.lat],
-              zoom: expZoom,
-              essential: true,
-              ...(oblique ? { pitch: 48, bearing: -24 } : { pitch: 0, bearing: 0 }),
-            });
+            mapRef.current.flyTo({ center: [object.lon, object.lat], zoom: expZoom, essential: true });
           },
         }),
       );
@@ -1056,27 +1135,124 @@ export function MapView() {
     }
 
     return out;
-  }, [layers.celltowers, celltowers, towerClusterIndex, clusterZoom, selectedTowerKeys, toggleTowerSelection, mapViewMode]);
+  }, [layers.celltowers, celltowers, towerClusterIndex, clusterZoom, selectedTowerKeys, toggleTowerSelection]);
+
+  // Viewshed analysis overlay.
+  const viewshedLayers = useMemo(() => {
+    if (!viewshed?.cells.length) return [];
+    const res = viewshed.gridResolution;
+    const { latM, lonM } = viewshedMetresPerDeg(viewshed.observer.lat);
+    const dLat = res / latM / 2;
+    const dLon = res / lonM / 2;
+    return [
+      new PolygonLayer({
+        id: "viewshed-grid",
+        data: viewshed.cells,
+        getPolygon: (d: ViewshedCell) => [
+          [d.lon - dLon, d.lat - dLat],
+          [d.lon + dLon, d.lat - dLat],
+          [d.lon + dLon, d.lat + dLat],
+          [d.lon - dLon, d.lat + dLat],
+        ],
+        getFillColor: (d: ViewshedCell) =>
+          d.visible ? [76, 175, 80, 80] : [244, 67, 54, 40],
+        getLineColor: [0, 0, 0, 0],
+        filled: true,
+        stroked: false,
+        pickable: false,
+      }),
+      // Observer marker
+      new ScatterplotLayer({
+        id: "viewshed-observer",
+        data: [viewshed.observer],
+        getPosition: (d: { lon: number; lat: number }) => [d.lon, d.lat] as [number, number],
+        getFillColor: [255, 255, 0, 220],
+        getRadius: 10,
+        radiusMinPixels: 6,
+        radiusMaxPixels: 14,
+        stroked: true,
+        getLineColor: [0, 0, 0, 200],
+        lineWidthMinPixels: 2,
+        pickable: false,
+      }),
+    ];
+  }, [viewshed]);
+
+  // AOI buffer outline (dashed) around custom AO polygon.
+  const aoiLayer = useMemo(() => {
+    if (!customAoPolygon || analysisMode !== "custom") return [];
+    const buffered = turf.buffer(customAoPolygon, 10, { units: "kilometers" });
+    if (!buffered) return [];
+    return [
+      new GeoJsonLayer({
+        id: "aoi-buffer-outline",
+        data: buffered as any,
+        stroked: true,
+        filled: false,
+        getLineColor: [78, 161, 255, 160],
+        getLineWidth: 2,
+        lineWidthMinPixels: 1,
+        getDashArray: [8, 4],
+        extensions: [new PathStyleExtension({ dash: true })],
+        pickable: false,
+      }),
+    ];
+  }, [customAoPolygon, analysisMode]);
+
+  // Military units layer — rendered on top of everything else.
+  const unitLayers = useMemo(() => {
+    if (!unitsVisible || units.length === 0) return [];
+    return [
+      new IconLayer({
+        id: "military-units",
+        data: units,
+        getPosition: (d: MilitaryUnit) => [d.lon, d.lat] as [number, number],
+        getIcon: (d: MilitaryUnit) => ({
+          url: milSymbolDataUrl(d.sidc),
+          width: 64,
+          height: 64,
+          anchorX: 32,
+          anchorY: 32,
+        }),
+        getSize: 50,
+        sizeMinPixels: 30,
+        sizeMaxPixels: 72,
+        pickable: true,
+        onClick: ({ object }: any) => {
+          if (object) deckClickedRef.current = true;
+        },
+      }),
+    ];
+  }, [units, unitsVisible]);
 
   // Push all memoised layers to the overlay in render order.
   useEffect(() => {
     const overlay = overlayRef.current;
     if (!overlay) return;
     overlay.setProps({
-      layers: [...mcooLayer, ...popLayer, ...osmLayers, ...roadNetworkLayersMemo, ...celltowerLayers, ...aisLayer, ...satLayers],
+      layers: [...aoiLayer, ...viewshedLayers, ...mcooLayer, ...popLayer, ...osmLayers, ...roadNetworkLayersMemo, ...celltowerLayers, ...aisLayer, ...flightLayers, ...satLayers, ...unitLayers],
     });
-  }, [mcooLayer, popLayer, osmLayers, roadNetworkLayersMemo, celltowerLayers, aisLayer, satLayers]);
+  }, [aoiLayer, viewshedLayers, mcooLayer, popLayer, osmLayers, roadNetworkLayersMemo, celltowerLayers, aisLayer, flightLayers, satLayers, unitLayers]);
 
   return (
-    <div className="map-container map-view-wrap">
-      <div
-        ref={containerRef}
-        key={mapViewMode}
-        className="map-view-gl"
-        style={{ width: "100%", height: "100%" }}
-      />
+    <div
+      ref={containerRef}
+      className={`map-container${unitPlacementPending ? " placement-mode" : ""}`}
+      style={{ width: "100%", height: "100%", position: "relative" }}
+    >
+      {isDrawing && (
+        <div className="draw-hint-banner">
+          Click to place polygon vertices — double-click to finish
+        </div>
+      )}
     </div>
   );
+}
+
+// --- Viewshed helper ---
+function viewshedMetresPerDeg(lat: number): { latM: number; lonM: number } {
+  const latRad = (lat * Math.PI) / 180;
+  return { latM: 111_132, lonM: 111_132 * Math.cos(latRad) };
 }
 
 // --- MCOO resolution by zoom level ---
@@ -1111,27 +1287,6 @@ function featureLabelPosition(feature: Feature): [number, number] {
   return [0, 0];
 }
 
-interface TunnelPathSeg {
-  path: [number, number][];
-  properties: Record<string, unknown>;
-}
-
-function tunnelPathSegments(fc: FeatureCollection): TunnelPathSeg[] {
-  const out: TunnelPathSeg[] = [];
-  for (const f of fc.features) {
-    const props = (f.properties ?? {}) as Record<string, unknown>;
-    const g = f.geometry;
-    if (g.type === "LineString") {
-      out.push({ path: g.coordinates as [number, number][], properties: props });
-    } else if (g.type === "MultiLineString") {
-      for (const line of g.coordinates) {
-        out.push({ path: line as [number, number][], properties: props });
-      }
-    }
-  }
-  return out;
-}
-
 function infrastructureEmoji(properties: Record<string, any> | null): string {
   if (properties?.amenity === "hospital" || properties?.amenity === "clinic") return "🏥";
   if (properties?.amenity === "fuel") return "⛽";
@@ -1151,6 +1306,8 @@ function infraIconName(properties: Record<string, any> | null): string {
   if (properties?.amenity === "fire_station") return "fire";
   if (properties?.aeroway === "aerodrome") return "airport";
   if (properties?.man_made === "communications_tower") return "comms";
+  if (properties?.amenity === "drinking_water" || properties?.man_made === "water_tower" || properties?.man_made === "water_works" || properties?.man_made === "reservoir_covered") return "water";
+  if (properties?.military) return "military";
   return "facility";
 }
 
@@ -1164,6 +1321,9 @@ function mapTooltip({ object, layer }: any) {
 
   if (layer.id === "osm-landuse") {
     return htmlTooltip(buildLanduseTooltipHtml(object.properties ?? {}));
+  }
+  if (layer.id === "osm-waterways") {
+    return htmlTooltip(buildWaterwayTooltipHtml(object.properties ?? {}));
   }
   if (layer.id === "osm-infra" || layer.id === "osm-infra-icons") {
     return tooltip(buildFacilityTooltip(object.properties ?? {}));
@@ -1195,6 +1355,18 @@ function mapTooltip({ object, layer }: any) {
   }
   if (layer.id === "ais-vessels" || layer.id === "ais-vessel-icons") {
     return tooltip(buildVesselTooltip(object));
+  }
+  if (layer.id === "flight-icons") {
+    const f = object as FlightState;
+    const lines = [
+      f.callsign ? `✈ ${f.callsign}` : `✈ ${f.icao24}`,
+      `Origin: ${f.originCountry}`,
+      f.baroAltitude != null ? `Alt: ${Math.round(f.baroAltitude)} m` : "",
+      f.velocity != null ? `Speed: ${Math.round(f.velocity)} m/s` : "",
+      f.onGround ? "🔴 On ground" : "🟢 Airborne",
+      f.squawk ? `Squawk: ${f.squawk}` : "",
+    ].filter(Boolean);
+    return tooltip(lines.join("\n"));
   }
   return null;
 }
@@ -1473,6 +1645,11 @@ function facilityType(properties: Record<string, any>): string {
   if (properties.amenity === "fire_station") return "Fire Station";
   if (properties.aeroway === "aerodrome") return "Airport / Aerodrome";
   if (properties.man_made === "communications_tower") return "Communications Tower";
+  if (properties.amenity === "drinking_water") return "Drinking Water";
+  if (properties.man_made === "water_tower") return "Water Tower";
+  if (properties.man_made === "water_works") return "Water Works";
+  if (properties.man_made === "reservoir_covered") return "Reservoir";
+  if (properties.military) return `Military: ${properties.military.replace(/_/g, " ")}`;
   return properties.amenity ?? properties.aeroway ?? properties.man_made ?? "Facility";
 }
 
@@ -1481,6 +1658,8 @@ function infraColor(p: any): [number, number, number, number] {
   if (p?.amenity === "fuel") return [139, 90, 43, 240];
   if (p?.amenity === "police") return [40, 100, 200, 240];
   if (p?.amenity === "fire_station") return [255, 100, 30, 240];
+  if (p?.amenity === "drinking_water" || p?.man_made === "water_tower" || p?.man_made === "water_works" || p?.man_made === "reservoir_covered") return [60, 160, 255, 230];
+  if (p?.military) return [255, 80, 80, 230];
   if (p?.power) return [220, 220, 80, 230];
   if (p?.aeroway === "aerodrome") return [180, 120, 255, 230];
   if (p?.man_made === "communications_tower") return [120, 220, 200, 230];
@@ -1501,8 +1680,36 @@ function landuseColor(p: any): [number, number, number, number] {
   return [160, 160, 160, 160];
 }
 
-function landuseFillColor(_p: any): [number, number, number, number] {
-  return [60, 180, 80, 40];
+function landuseFillColor(p: any): [number, number, number, number] {
+  const c = landuseColor(p);
+  return [c[0], c[1], c[2], 50];
+}
+
+function waterwayColor(p: any): [number, number, number, number] {
+  if (p?.waterway === "river") return [60, 140, 255, 220];
+  if (p?.waterway === "canal") return [80, 160, 240, 200];
+  if (p?.waterway === "stream") return [100, 180, 255, 180];
+  return [80, 160, 255, 160]; // drain, ditch, etc.
+}
+
+function waterwayWidth(p: any): number {
+  if (p?.waterway === "river") return 4;
+  if (p?.waterway === "canal") return 3;
+  if (p?.waterway === "stream") return 2;
+  return 1;
+}
+
+function buildWaterwayTooltipHtml(p: Record<string, any>): string {
+  const type = p.waterway ? p.waterway.charAt(0).toUpperCase() + p.waterway.slice(1) : "Waterway";
+  const rows: string[] = [];
+  if (p.name || p["name:fi"]) rows.push(`<div><b>${p.name ?? p["name:fi"]}</b></div>`);
+  rows.push(`<div><b>Type:</b> ${type}</div>`);
+  if (p.width) rows.push(`<div><b>Width:</b> ${p.width}m</div>`);
+  rows.push(`<div style="margin-top:4px;color:#93a4c1;font-size:11px">Water obstacle — may require bridging or fording. Key factor in OAKOC obstacle analysis.</div>`);
+  return `<div class="deck-tooltip-content">
+    <div class="deck-tooltip-title">🌊 Waterway</div>
+    ${rows.join("")}
+  </div>`;
 }
 
 function landuseLabel(p: Record<string, any>): { type: string; description: string } {
@@ -1574,7 +1781,7 @@ const CELLTOWER_ICON_ATLAS =
 const FACILITY_ICON_ATLAS =
   "data:image/svg+xml;utf8," +
   encodeURIComponent(
-    `<svg xmlns="http://www.w3.org/2000/svg" width="832" height="64" viewBox="0 0 832 64">
+    `<svg xmlns="http://www.w3.org/2000/svg" width="960" height="64" viewBox="0 0 960 64">
       <!-- hospital: "H" in circle (0,0) -->
       <g fill="white" transform="translate(0,0)">
         <circle cx="32" cy="32" r="24" fill="none" stroke="white" stroke-width="4"/>
@@ -1669,6 +1876,16 @@ const FACILITY_ICON_ATLAS =
         <rect x="24" y="28" width="16" height="12" rx="2" fill="none" stroke="white" stroke-width="2"/>
         <path d="M32 28v12" stroke="white" stroke-width="1.5"/>
       </g>
+      <!-- water supply (832,0): droplet -->
+      <g fill="white" transform="translate(832,0)">
+        <path d="M32 8c0 0-14 16-14 26a14 14 0 0 0 28 0c0-10-14-26-14-26z"/>
+        <path d="M26 36a6 6 0 0 0 6 6" stroke="white" stroke-width="2" fill="none" stroke-linecap="round" opacity="0.5"/>
+      </g>
+      <!-- military (896,0): shield with star -->
+      <g fill="white" transform="translate(896,0)">
+        <path d="M32 6L12 16v16c0 12 8 20 20 24 12-4 20-12 20-24V16z" fill="none" stroke="white" stroke-width="3"/>
+        <polygon points="32,18 34,26 42,26 36,30 38,38 32,34 26,38 28,30 22,26 30,26"/>
+      </g>
     </svg>`,
   );
 
@@ -1687,6 +1904,8 @@ const FACILITY_ICON_MAPPING: Record<string, { x: number; y: number; width: numbe
   bridge:      { x: ICON_W*10, y: 0, width: ICON_W, height: ICON_W, mask: true },
   tunnel:      { x: ICON_W*11, y: 0, width: ICON_W, height: ICON_W, mask: true },
   railStation: { x: ICON_W*12, y: 0, width: ICON_W, height: ICON_W, mask: true },
+  water:       { x: ICON_W*13, y: 0, width: ICON_W, height: ICON_W, mask: true },
+  military:    { x: ICON_W*14, y: 0, width: ICON_W, height: ICON_W, mask: true },
 };
 
 const SATELLITE_ICON_ATLAS =
@@ -1714,6 +1933,16 @@ const SHIP_ICON_ATLAS =
         <path d="M32 5 47 21l-4 31c-.3 2.3-2.2 4-4.5 4h-13c-2.3 0-4.2-1.7-4.5-4l-4-31z"/>
         <rect x="25" y="24" width="14" height="18" rx="3" fill="none" stroke="white" stroke-width="4"/>
         <path d="M24 48h16v5H24z"/>
+      </g>
+    </svg>`,
+  );
+
+const AIRCRAFT_ICON_ATLAS =
+  "data:image/svg+xml;utf8," +
+  encodeURIComponent(
+    `<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64">
+      <g fill="white">
+        <path d="M32 4l3 20h22l-3 6H35l-1 14 8 6v4l-10-3-10 3v-4l8-6-1-14H7l-3-6h22z"/>
       </g>
     </svg>`,
   );
@@ -1841,6 +2070,20 @@ function vesselForwardBearing(vessel: AisVessel): number | null {
 function validCourse(value: number | undefined): number | null {
   if (value == null || !Number.isFinite(value) || value < 0 || value > 360) return null;
   return value === 360 ? 0 : value;
+}
+
+// --- Military symbol data URL cache (for deck.gl IconLayer) ---
+const _milSymCache = new Map<string, string>();
+function milSymbolDataUrl(sidc: string): string {
+  if (_milSymCache.has(sidc)) return _milSymCache.get(sidc)!;
+  try {
+    const svg = new ms.Symbol(sidc, { size: 64 }).asSVG();
+    const url = `data:image/svg+xml;base64,${btoa(unescape(encodeURIComponent(svg)))}`;
+    _milSymCache.set(sidc, url);
+    return url;
+  } catch {
+    return "";
+  }
 }
 
 function mcooColor(c: string): [number, number, number, number] {

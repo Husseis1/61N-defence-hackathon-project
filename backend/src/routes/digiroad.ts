@@ -4,10 +4,10 @@ import { sourceTracker } from "../lib/sourceTracker.js";
 import { parseBbox } from "../lib/bbox.js";
 import { cache, TTL, TtlCache } from "../lib/cache.js";
 import { isFinlandBbox } from "../lib/statfi.js";
+import { overpassQuery } from "../lib/overpass.js";
 
 // MML (Maanmittauslaitos / National Land Survey of Finland) OGC Features API
 const MML_API_BASE = "https://avoin-paikkatieto.maanmittauslaitos.fi/maastotiedot/features/v1";
-const OVERPASS_URL = "https://overpass-api.de/api/interpreter";
 
 function getMmlApiKey(): string {
   return process.env.API_KEY_MML ?? "";
@@ -215,19 +215,7 @@ export async function fetchOsmRoads(bbox: BBox): Promise<DigiroadSegment[]> {
 );
 out geom;`;
 
-  const res = await fetch(OVERPASS_URL, {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/x-www-form-urlencoded",
-      Accept: "application/json",
-      "User-Agent": "ipb-automation/0.1 (61N hackathon)",
-    },
-    body: `data=${encodeURIComponent(query)}`,
-    signal: AbortSignal.timeout(90_000),
-  });
-  if (!res.ok) throw new Error(`Overpass HTTP ${res.status}`);
-
-  const data = (await res.json()) as { elements: any[] };
+  const data = await overpassQuery(query, 90_000);
   const segments: DigiroadSegment[] = [];
   for (const el of data.elements ?? []) {
     if (el.type !== "way" || !el.geometry?.length) continue;
@@ -431,18 +419,7 @@ out geom tags;`;
   const empty: TransportInfra = { bridges: [], tunnels: [], railSegments: [], railStations: [] };
 
   try {
-    const res = await fetch(OVERPASS_URL, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/x-www-form-urlencoded",
-        Accept: "application/json",
-        "User-Agent": "ipb-automation/0.1 (61N hackathon)",
-      },
-      body: `data=${encodeURIComponent(query)}`,
-      signal: AbortSignal.timeout(120_000),
-    });
-    if (!res.ok) return empty;
-    const data = (await res.json()) as { elements: any[] };
+    const data = await overpassQuery(query, 120_000);
 
     const bridges: DigiroadBridge[] = [];
     const tunnels: DigiroadTunnel[] = [];
@@ -614,90 +591,90 @@ export function registerDigiroadRoutes(app: Hono) {
       return c.json({ error: "bbox query param required (minLon,minLat,maxLon,maxLat)" }, 400);
     }
 
-    if (!isFinlandBbox(bbox)) {
-      sourceTracker.mark("vayla-digiroad", "unavailable", "AO outside Finland");
-      return c.json({
-        segments: [],
-        bridges: [],
-        tunnels: [],
-        railSegments: [],
-        railStations: [],
-        totalRoadKm: 0,
-        roadClassBreakdown: {},
-        source: "mml-tieviiva",
-        retrievedAt: new Date().toISOString(),
-      } satisfies DigiroadAnalysis);
-    }
-
     try {
       const cacheKey = TtlCache.key("digiroad", c.req.query("bbox"));
       const cached = cache.get<DigiroadAnalysis>(cacheKey);
+      const finland = isFinlandBbox(bbox);
+      const trackerSrc = finland ? "vayla-digiroad" : "osm-roads";
       if (cached) {
-        sourceTracker.mark("vayla-digiroad", "available", `cached · ${cached.segments.length} segments, ${cached.bridges.length} bridges, ${cached.tunnels?.length ?? 0} tunnels`);
+        sourceTracker.mark(trackerSrc, "available", `cached · ${cached.segments.length} segments, ${cached.bridges.length} bridges, ${cached.tunnels?.length ?? 0} tunnels`);
         return c.json(cached);
       }
 
-      let segments: DigiroadSegment[];
+      let segments: DigiroadSegment[] = [];
+      let finalBridges: DigiroadBridge[] = [];
+      let tunnels: DigiroadTunnel[] = [];
+      let railSegments: RailSegment[] = [];
+      let railStations: RailStation[] = [];
+      let source = "osm-roads+osm-bridges";
       let status: "available" | "partial" = "available";
-      let message: string | undefined;
+      let errorMessage: string | undefined;
       let fallbackUsed: string | undefined;
-      let source = "mml-tieviiva+osm-bridges";
+      let bridgeSourceDesc = "osm";
 
-      if (!getMmlApiKey()) {
-        segments = await fetchOsmRoads(bbox);
-        status = "partial";
-        message = "API_KEY_MML not configured";
-        fallbackUsed = "OpenStreetMap roads";
-        source = "osm-roads+osm-bridges";
-      } else {
-        try {
-          segments = await fetchMmlRoads(bbox);
-        } catch (err) {
-          segments = await fetchOsmRoads(bbox);
-          status = "partial";
-          message = err instanceof Error ? err.message : String(err);
-          fallbackUsed = "OpenStreetMap roads";
-          source = "osm-roads+osm-bridges";
-        }
-      }
-      const infra = await fetchTransportInfraOverpass(bbox);
+      if (finland) {
+        // Finland: run infra + roads + MML bridges in parallel where possible
+        const infraP = fetchTransportInfraOverpass(bbox);
+        const roadsP = getMmlApiKey()
+          ? fetchMmlRoads(bbox).catch((err) => {
+              errorMessage = err instanceof Error ? err.message : String(err);
+              fallbackUsed = "OpenStreetMap roads";
+              return fetchOsmRoads(bbox);
+            })
+          : (async () => {
+              errorMessage = "API_KEY_MML not configured";
+              fallbackUsed = "OpenStreetMap roads";
+              return fetchOsmRoads(bbox);
+            })();
+        const bridgesP = fetchMmlBridges(bbox).catch(() => [] as DigiroadBridge[]);
 
-      // Fetch authoritative bridge positions from MML (Finnish National Land Survey)
-      // and merge with OSM bridge restriction data
-      let finalBridges: DigiroadBridge[];
-      let bridgeSource = "osm";
-      try {
-        const mmlBridges = await fetchMmlBridges(bbox);
+        const [infra, roads, mmlBridges] = await Promise.all([infraP, roadsP, bridgesP]);
+        segments = roads;
+        tunnels = infra.tunnels;
+        railSegments = infra.railSegments;
+        railStations = infra.railStations;
+        source = getMmlApiKey() && !fallbackUsed ? "mml-tieviiva+osm-bridges" : "osm-roads+osm-bridges";
+        if (fallbackUsed) status = "partial";
+
         if (mmlBridges.length > 0) {
           finalBridges = mergeBridges(mmlBridges, infra.bridges);
-          bridgeSource = `mml(${mmlBridges.length})+osm(${infra.bridges.length})`;
+          bridgeSourceDesc = `mml(${mmlBridges.length})+osm(${infra.bridges.length})`;
         } else {
           finalBridges = infra.bridges;
         }
-      } catch {
+      } else {
+        // Non-Finland: run roads + infra in parallel via Overpass
+        const [roads, infra] = await Promise.all([
+          fetchOsmRoads(bbox),
+          fetchTransportInfraOverpass(bbox),
+        ]);
+        segments = roads;
         finalBridges = infra.bridges;
+        tunnels = infra.tunnels;
+        railSegments = infra.railSegments;
+        railStations = infra.railStations;
+        status = segments.length > 0 ? "available" : "partial";
       }
 
       const totalRoadKm = computeRoadKm(segments);
       const roadClassBreakdown: Record<string, number> = {};
       for (const seg of segments) {
-        const desc = seg.roadClassDesc;
-        roadClassBreakdown[desc] = (roadClassBreakdown[desc] ?? 0) + 1;
+        roadClassBreakdown[seg.roadClassDesc] = (roadClassBreakdown[seg.roadClassDesc] ?? 0) + 1;
       }
 
       sourceTracker.mark(
-        "vayla-digiroad",
+        trackerSrc,
         status,
-        message ?? `${segments.length} roads (${totalRoadKm.toFixed(0)} km), ${finalBridges.length} bridges [${bridgeSource}], ${infra.tunnels.length} tunnels, ${infra.railSegments.length} rail, ${infra.railStations.length} stations`,
+        errorMessage ?? `${segments.length} roads (${totalRoadKm.toFixed(0)} km), ${finalBridges.length} bridges [${bridgeSourceDesc}], ${tunnels.length} tunnels, ${railSegments.length} rail`,
         fallbackUsed,
       );
 
       const analysis: DigiroadAnalysis = {
         segments,
         bridges: finalBridges,
-        tunnels: infra.tunnels,
-        railSegments: infra.railSegments,
-        railStations: infra.railStations,
+        tunnels,
+        railSegments,
+        railStations,
         totalRoadKm: Math.round(totalRoadKm * 10) / 10,
         roadClassBreakdown,
         source,
@@ -707,7 +684,7 @@ export function registerDigiroadRoutes(app: Hono) {
       return c.json(analysis);
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
-      sourceTracker.mark("vayla-digiroad", "unavailable", msg);
+      sourceTracker.mark(isFinlandBbox(bbox) ? "vayla-digiroad" : "osm-roads", "unavailable", msg);
       return c.json({ error: msg }, 502);
     }
   });

@@ -30,6 +30,7 @@ import { serve } from "@hono/node-server";
 import { Hono } from "hono";
 import { cors } from "hono/cors";
 import { logger } from "hono/logger";
+import { compress } from "hono/compress";
 import { registerOsmRoutes } from "./routes/osm.js";
 import { registerWeatherRoutes } from "./routes/weather.js";
 import { registerLightRoutes } from "./routes/light.js";
@@ -42,18 +43,21 @@ import { registerChokepointRoutes } from "./routes/chokepoints.js";
 import { registerCellTowerRoutes } from "./routes/celltowers.js";
 import { registerStatusRoutes } from "./routes/status.js";
 import { registerChatRoutes } from "./routes/chat.js";
+import { registerViewshedRoutes } from "./routes/viewshed.js";
+import { registerFlightRoutes } from "./routes/flights.js";
 
 const app = new Hono();
 
 app.use("*", logger());
 app.use("*", cors({ origin: "*" }));
+app.use("*", compress());
 
 app.get("/", (c) =>
   c.json({
     name: "IPB Automation Backend",
     version: "0.1.0",
     status: "ok",
-    endpoints: ["/api/health", "/api/status", "/api/osm", "/api/weather", "/api/light", "/api/ais", "/api/satellite", "/api/population", "/api/mcoo", "/api/digiroad", "/api/chokepoints", "/api/celltowers"],
+    endpoints: ["/api/health", "/api/status", "/api/osm", "/api/weather", "/api/light", "/api/ais", "/api/satellite", "/api/population", "/api/mcoo", "/api/digiroad", "/api/chokepoints", "/api/celltowers", "/api/flights"],
   }),
 );
 
@@ -71,10 +75,17 @@ registerMcooRoutes(app);
 registerDigiroadRoutes(app);
 registerChokepointRoutes(app);
 registerCellTowerRoutes(app);
+registerViewshedRoutes(app);
+registerFlightRoutes(app);
 
 const port = Number(process.env.PORT ?? 3001);
-serve({ fetch: app.fetch, port }, (info) => {
+serve({ fetch: app.fetch, port }, async (info) => {
   console.log(`[ipb-backend] listening on http://localhost:${info.port}`);
+  // Pre-fetch data for all regions in the background so the frontend
+  // always gets instant responses.  Only hits external APIs on first run
+  // or when the disk cache expires.
+  const { warmupCache } = await import("./lib/warmup.js");
+  warmupCache().catch((err) => console.error("[warmup] fatal:", err));
 });
 
 export default app;

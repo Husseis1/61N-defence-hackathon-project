@@ -7,30 +7,41 @@ import type {
   ChokepointAnalysis,
   DataSourceStatus,
   DigiroadAnalysis,
+  FlightState,
+  FlightsResponse,
   LightTableEntry,
   McooAnalysis,
+  MilitaryUnit,
   OsmFeatureCollection,
   PopulationAnalysis,
   SatelliteAnalysis,
   TargetRegion,
+  UnitAffiliation,
+  UnitEchelon,
   WeatherAnalysis,
 } from "@ipb/shared";
 import { REGION_PRESETS } from "@ipb/shared";
+
+// Re-export for convenience in components
+export type { MilitaryUnit, UnitAffiliation, UnitEchelon };
+import type { ViewshedAnalysis } from "./api";
+import type { Feature, Polygon } from "geojson";
 
 /** Composite unique key for a cell tower. */
 export function towerKey(t: CellTower): string {
   return `${t.mcc}-${t.mnc}-${t.lac}-${t.cellId}`;
 }
-import type { Feature, Polygon } from "geojson";
 
-export type OsmLayerId = "roads" | "bridges" | "tunnels" | "infrastructure" | "landuse";
+export type OsmLayerId = "roads" | "bridges" | "tunnels" | "infrastructure" | "landuse" | "waterways";
 
 export type MapViewMode = "classic" | "terrain";
 
 export type LayerId =
   | "infrastructure"
   | "landuse"
+  | "waterways"
   | "ais"
+  | "flights"
   | "satellites"
   | "population"
   | "mcoo"
@@ -42,7 +53,9 @@ export type LayerId =
 export interface VisibleLayers {
   infrastructure: boolean;
   landuse: boolean;
+  waterways: boolean;
   ais: boolean;
+  flights: boolean;
   satellites: boolean;
   population: boolean;
   mcoo: boolean;
@@ -70,6 +83,8 @@ export interface VisibleFacilityLayers {
   airports: boolean;
   comms: boolean;
   power: boolean;
+  water: boolean;
+  military: boolean;
 }
 
 export interface VisibleRoadNetworkLayers {
@@ -142,6 +157,27 @@ interface AppState {
   celltowers: CellTowerAnalysis | null;
   setCelltowers: (ct: CellTowerAnalysis | null) => void;
 
+  flights: FlightState[];
+  setFlights: (f: FlightState[]) => void;
+  flightCreditsRemaining: number;
+  setFlightCreditsRemaining: (n: number) => void;
+
+  viewshed: ViewshedAnalysis | null;
+  setViewshed: (v: ViewshedAnalysis | null) => void;
+  viewshedLoading: boolean;
+  setViewshedLoading: (b: boolean) => void;
+
+  /** Placed military unit markers (BLUFOR / OPFOR / etc.). */
+  units: MilitaryUnit[];
+  unitsVisible: boolean;
+  /** Template for the next map-click placement; null = not in placement mode. */
+  unitPlacementPending: Omit<MilitaryUnit, "id" | "lon" | "lat"> | null;
+  addUnit: (u: MilitaryUnit) => void;
+  removeUnit: (id: string) => void;
+  clearUnits: () => void;
+  toggleUnitsVisible: () => void;
+  setUnitPlacementPending: (t: Omit<MilitaryUnit, "id" | "lon" | "lat"> | null) => void;
+
   /** Set of composite tower keys currently selected by the user. */
   selectedTowerKeys: Set<string>;
   toggleTowerSelection: (key: string) => void;
@@ -152,6 +188,16 @@ interface AppState {
 
   loading: boolean;
   setLoading: (b: boolean) => void;
+
+  /** Per-data-source error messages. */
+  errors: Partial<Record<string, string>>;
+  setError: (key: string, message: string) => void;
+  clearError: (key: string) => void;
+  clearAllErrors: () => void;
+
+  /** Per-data-source loading flags. */
+  layerLoading: Partial<Record<string, boolean>>;
+  setLayerLoading: (key: string, loading: boolean) => void;
 }
 
 export const useStore = create<AppState>((set) => ({
@@ -173,7 +219,9 @@ export const useStore = create<AppState>((set) => ({
   layers: {
     infrastructure: false,
     landuse: false,
+    waterways: false,
     ais: false,
+    flights: false,
     satellites: false,
     population: false,
     mcoo: false,
@@ -204,6 +252,8 @@ export const useStore = create<AppState>((set) => ({
     airports: false,
     comms: false,
     power: false,
+    water: false,
+    military: false,
   },
   toggleFacilityLayer: (l) =>
     set((s) => ({ facilityLayers: { ...s.facilityLayers, [l]: !s.facilityLayers[l] } })),
@@ -248,6 +298,25 @@ export const useStore = create<AppState>((set) => ({
   celltowers: null,
   setCelltowers: (ct) => set({ celltowers: ct }),
 
+  flights: [],
+  setFlights: (f) => set({ flights: f }),
+  flightCreditsRemaining: 400,
+  setFlightCreditsRemaining: (n) => set({ flightCreditsRemaining: n }),
+
+  viewshed: null,
+  setViewshed: (v) => set({ viewshed: v }),
+  viewshedLoading: false,
+  setViewshedLoading: (b) => set({ viewshedLoading: b }),
+
+  units: [],
+  unitsVisible: true,
+  unitPlacementPending: null,
+  addUnit: (u) => set((s) => ({ units: [...s.units, u] })),
+  removeUnit: (id) => set((s) => ({ units: s.units.filter((u) => u.id !== id) })),
+  clearUnits: () => set({ units: [] }),
+  toggleUnitsVisible: () => set((s) => ({ unitsVisible: !s.unitsVisible })),
+  setUnitPlacementPending: (t) => set({ unitPlacementPending: t }),
+
   selectedTowerKeys: new Set<string>(),
   toggleTowerSelection: (key) =>
     set((s) => {
@@ -263,6 +332,21 @@ export const useStore = create<AppState>((set) => ({
 
   loading: false,
   setLoading: (b) => set({ loading: b }),
+
+  errors: {},
+  setError: (key, message) =>
+    set((s) => ({ errors: { ...s.errors, [key]: message } })),
+  clearError: (key) =>
+    set((s) => {
+      const next = { ...s.errors };
+      delete next[key];
+      return { errors: next };
+    }),
+  clearAllErrors: () => set({ errors: {} }),
+
+  layerLoading: {},
+  setLayerLoading: (key, loading) =>
+    set((s) => ({ layerLoading: { ...s.layerLoading, [key]: loading } })),
 }));
 
 export { REGION_PRESETS };

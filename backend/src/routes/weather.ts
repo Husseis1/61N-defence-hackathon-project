@@ -138,7 +138,7 @@ async function fetchOpenMeteo(lat: number, lon: number): Promise<WeatherForecast
   url.searchParams.set("wind_speed_unit", "ms");
   url.searchParams.set("forecast_days", "5");
 
-  const res = await fetch(url);
+  const res = await fetch(url, { signal: AbortSignal.timeout(15_000) });
   if (!res.ok) throw new Error(`Open-Meteo HTTP ${res.status}`);
   const data = (await res.json()) as {
     hourly: {

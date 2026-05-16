@@ -24,18 +24,17 @@ async function fetchElevationsOpenMeteo(
   points: { lat: number; lon: number }[],
 ): Promise<number[]> {
   const results: number[] = [];
-  const BATCH = 100;
+  const BATCH = 300;
   for (let i = 0; i < points.length; i += BATCH) {
     const batch = points.slice(i, i + BATCH);
     const lats = batch.map((p) => p.lat.toFixed(5)).join(",");
     const lons = batch.map((p) => p.lon.toFixed(5)).join(",");
     const url = `${OPEN_METEO_ELEVATION}?latitude=${lats}&longitude=${lons}`;
 
-    // Retry with backoff on 429 rate-limit.
     let res: Response | null = null;
     for (let attempt = 0; attempt < 4; attempt++) {
       if (attempt > 0) await new Promise((r) => setTimeout(r, 500 * attempt));
-      res = await fetch(url);
+      res = await fetch(url, { signal: AbortSignal.timeout(15_000) });
       if (res.status !== 429) break;
     }
     if (!res || !res.ok)
@@ -43,7 +42,7 @@ async function fetchElevationsOpenMeteo(
     const data = (await res.json()) as { elevation: number[] };
     results.push(...data.elevation);
     // Small delay between batches to avoid 429 rate-limit.
-    if (i + BATCH < points.length) await new Promise((r) => setTimeout(r, 200));
+    if (i + BATCH < points.length) await new Promise((r) => setTimeout(r, 50));
   }
   return results;
 }
@@ -53,7 +52,7 @@ async function fetchElevationsOpenElevation(
   points: { lat: number; lon: number }[],
 ): Promise<number[]> {
   const results: number[] = [];
-  const BATCH = 200;
+  const BATCH = 500;
   for (let i = 0; i < points.length; i += BATCH) {
     const batch = points.slice(i, i + BATCH);
     const body = JSON.stringify({
@@ -68,7 +67,7 @@ async function fetchElevationsOpenElevation(
     if (!res.ok) throw new Error(`Open Elevation HTTP ${res.status}`);
     const data = (await res.json()) as { results: { elevation: number }[] };
     results.push(...data.results.map((r) => r.elevation));
-    if (i + BATCH < points.length) await new Promise((r) => setTimeout(r, 100));
+    if (i + BATCH < points.length) await new Promise((r) => setTimeout(r, 50));
   }
   return results;
 }
@@ -96,7 +95,7 @@ async function fetchElevationsOpenTopo(
     results.push(...data.results.map((r) => r.elevation));
     // Rate limit: max 1 request / second.
     if (i + BATCH < points.length)
-      await new Promise((r) => setTimeout(r, 1500));
+      await new Promise((r) => setTimeout(r, 1000));
   }
   return results;
 }
@@ -148,6 +147,7 @@ out bb;`;
       "User-Agent": "ipb-automation/0.1",
     },
     body: `data=${encodeURIComponent(query)}`,
+    signal: AbortSignal.timeout(50_000),
   });
   if (!res.ok) throw new Error(`Overpass HTTP ${res.status}`);
 
