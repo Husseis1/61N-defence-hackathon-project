@@ -23,37 +23,32 @@ export function towerKey(t: CellTower): string {
 }
 import type { Feature, Polygon } from "geojson";
 
+export type OsmLayerId = "roads" | "bridges" | "tunnels" | "infrastructure" | "landuse";
+
+export type MapViewMode = "classic" | "terrain";
+
 export type LayerId =
-  | "roads"
-  | "bridges"
-  | "tunnels"
   | "infrastructure"
   | "landuse"
   | "ais"
   | "satellites"
   | "population"
   | "mcoo"
-  | "digiroad"
-  | "chokepoints"
+  | "roadNetwork"
   | "celltowers"
   | "terrain3d"
   | "buildings";
 
 export interface VisibleLayers {
-  roads: boolean;
-  bridges: boolean;
-  tunnels: boolean;
   infrastructure: boolean;
   landuse: boolean;
   ais: boolean;
   satellites: boolean;
   population: boolean;
   mcoo: boolean;
-  digiroad: boolean;
-  chokepoints: boolean;
+  roadNetwork: boolean;
   celltowers: boolean;
   terrain3d: boolean;
-  /** OpenFreeMap Liberty `building` / `building-3d` (zoom in ~13+). */
   buildings: boolean;
 }
 
@@ -77,18 +72,16 @@ export interface VisibleFacilityLayers {
   power: boolean;
 }
 
-export interface VisibleMapSources {
-  osmRoads: boolean;
-  analysisRoads: boolean;
-  osmBridges: boolean;
-  osmTunnels: boolean;
-  analysisBridges: boolean;
+export interface VisibleRoadNetworkLayers {
+  roads: boolean;
+  bridges: boolean;
+  tunnels: boolean;
+  railways: boolean;
+  intersections: boolean;
+  criticalEdges: boolean;
 }
 
 export type AnalysisMode = "preset" | "custom";
-
-/** Flat 2D vs MapLibre 3D terrain + oblique camera (same OpenFreeMap style). */
-export type MapViewMode = "classic" | "terrain";
 
 interface AppState {
   region: TargetRegion;
@@ -105,9 +98,6 @@ interface AppState {
   analysisMode: AnalysisMode;
   setAnalysisMode: (m: AnalysisMode) => void;
 
-  mapViewMode: MapViewMode;
-  setMapViewMode: (m: MapViewMode) => void;
-
   /** Monotonic counter — incremented to trigger a new analysis run. */
   analysisVersion: number;
   triggerAnalysis: () => void;
@@ -120,11 +110,14 @@ interface AppState {
   toggleMaritimeLayer: (l: keyof VisibleMaritimeLayers) => void;
   facilityLayers: VisibleFacilityLayers;
   toggleFacilityLayer: (l: keyof VisibleFacilityLayers) => void;
-  mapSources: VisibleMapSources;
-  toggleMapSource: (s: keyof VisibleMapSources) => void;
+  roadNetworkLayers: VisibleRoadNetworkLayers;
+  toggleRoadNetworkLayer: (l: keyof VisibleRoadNetworkLayers) => void;
 
-  osm: Partial<Record<LayerId, OsmFeatureCollection>>;
-  setOsm: (l: LayerId, fc: OsmFeatureCollection) => void;
+  mapViewMode: MapViewMode;
+  toggleMapViewMode: () => void;
+
+  osm: Partial<Record<OsmLayerId, OsmFeatureCollection>>;
+  setOsm: (l: OsmLayerId, fc: OsmFeatureCollection) => void;
 
   weather: WeatherAnalysis | null;
   setWeather: (w: WeatherAnalysis | null) => void;
@@ -174,27 +167,20 @@ export const useStore = create<AppState>((set) => ({
   analysisMode: "preset",
   setAnalysisMode: (m) => set({ analysisMode: m }),
 
-  mapViewMode: "terrain",
-  setMapViewMode: (m) => set({ mapViewMode: m }),
-
   analysisVersion: 0,
   triggerAnalysis: () => set((s) => ({ analysisVersion: s.analysisVersion + 1 })),
 
   layers: {
-    roads: true,
-    bridges: true,
-    tunnels: true,
-    infrastructure: true,
+    infrastructure: false,
     landuse: false,
     ais: false,
     satellites: false,
     population: false,
     mcoo: false,
-    digiroad: false,
-    chokepoints: false,
+    roadNetwork: false,
     celltowers: false,
     terrain3d: false,
-    buildings: true,
+    buildings: false,
   },
   toggleLayer: (l) =>
     set((s) => ({ layers: { ...s.layers, [l]: !s.layers[l] } })),
@@ -211,25 +197,30 @@ export const useStore = create<AppState>((set) => ({
   toggleMaritimeLayer: (l) =>
     set((s) => ({ maritimeLayers: { ...s.maritimeLayers, [l]: !s.maritimeLayers[l] } })),
   facilityLayers: {
-    hospitals: true,
-    fuel: true,
-    police: true,
-    fire: true,
-    airports: true,
-    comms: true,
-    power: true,
+    hospitals: false,
+    fuel: false,
+    police: false,
+    fire: false,
+    airports: false,
+    comms: false,
+    power: false,
   },
   toggleFacilityLayer: (l) =>
     set((s) => ({ facilityLayers: { ...s.facilityLayers, [l]: !s.facilityLayers[l] } })),
-  mapSources: {
-    osmRoads: true,
-    analysisRoads: false,
-    osmBridges: true,
-    osmTunnels: true,
-    analysisBridges: false,
+  roadNetworkLayers: {
+    roads: false,
+    bridges: false,
+    tunnels: false,
+    railways: false,
+    intersections: false,
+    criticalEdges: false,
   },
-  toggleMapSource: (source) =>
-    set((s) => ({ mapSources: { ...s.mapSources, [source]: !s.mapSources[source] } })),
+  toggleRoadNetworkLayer: (l) =>
+    set((s) => ({ roadNetworkLayers: { ...s.roadNetworkLayers, [l]: !s.roadNetworkLayers[l] } })),
+
+  mapViewMode: "classic" as MapViewMode,
+  toggleMapViewMode: () =>
+    set((s) => ({ mapViewMode: s.mapViewMode === "classic" ? "terrain" : "classic" as MapViewMode })),
 
   osm: {},
   setOsm: (l, fc) => set((s) => ({ osm: { ...s.osm, [l]: fc } })),

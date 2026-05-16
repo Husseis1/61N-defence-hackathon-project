@@ -341,11 +341,60 @@ export interface DigiroadBridge {
   length?: number; // metres
   width?: number; // metres
   condition?: string;
+  heightLimit?: number; // metres
+  maxAxleLoad?: number; // tonnes
+  material?: string;
+  structure?: string;
+  lanes?: number;
+  surface?: string;
+  ref?: string;
+  operator?: string;
+}
+
+export interface DigiroadTunnel {
+  id: string;
+  name?: string;
+  geometry: [number, number][]; // [lon, lat][]
+  center: [number, number]; // [lon, lat] midpoint
+  heightLimit?: number;
+  widthLimit?: number;
+  weightLimit?: number;
+  length?: number;
+  lanes?: number;
+  surface?: string;
+  tunnelType?: string;
+}
+
+export interface RailSegment {
+  id: string;
+  name?: string;
+  geometry: [number, number][]; // [lon, lat][]
+  usage?: string;
+  electrified?: string;
+  gauge?: number;
+  maxSpeed?: number;
+  operator?: string;
+  isBridge?: boolean;
+  isTunnel?: boolean;
+}
+
+export interface RailStation {
+  id: string;
+  name?: string;
+  lat: number;
+  lon: number;
+  operator?: string;
+  platforms?: number;
+  usage?: string;
+  isHalt?: boolean;
 }
 
 export interface DigiroadAnalysis {
   segments: DigiroadSegment[];
   bridges: DigiroadBridge[];
+  tunnels: DigiroadTunnel[];
+  railSegments: RailSegment[];
+  railStations: RailStation[];
   totalRoadKm: number;
   roadClassBreakdown: Record<string, number>;
   source: string;

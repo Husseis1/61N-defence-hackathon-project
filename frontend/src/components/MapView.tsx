@@ -3,12 +3,14 @@ import maplibregl, { type Map as MlMap } from "maplibre-gl";
 import { MapboxOverlay } from "@deck.gl/mapbox";
 import { GeoJsonLayer, IconLayer, ScatterplotLayer, PathLayer, PolygonLayer, TextLayer } from "@deck.gl/layers";
 import { HeatmapLayer } from "@deck.gl/aggregation-layers";
+// @ts-ignore — deck.gl extensions package
+import { PathStyleExtension } from "@deck.gl/extensions";
 import MapboxDraw from "@mapbox/mapbox-gl-draw";
 import "@mapbox/mapbox-gl-draw/dist/mapbox-gl-draw.css";
 import * as turf from "@turf/turf";
 import Supercluster from "supercluster";
 import type { Feature, FeatureCollection, Polygon } from "geojson";
-import type { AisTrackPoint, AisVessel, BBox, CellTower, ChokepointEdge, ChokepointNode, DigiroadBridge, DigiroadSegment, McooCell, PopulatedPlace, SatellitePosition, RadioType } from "@ipb/shared";
+import type { AisTrackPoint, AisVessel, BBox, CellTower, ChokepointEdge, ChokepointNode, DigiroadBridge, DigiroadSegment, DigiroadTunnel, RailSegment, RailStation, McooCell, PopulatedPlace, SatellitePosition, RadioType } from "@ipb/shared";
 import { useStore, REGION_PRESETS, towerKey } from "../store";
 import { api } from "../api";
 
@@ -52,7 +54,7 @@ export function MapView() {
   const satelliteLayers = useStore((s) => s.satelliteLayers);
   const maritimeLayers = useStore((s) => s.maritimeLayers);
   const facilityLayers = useStore((s) => s.facilityLayers);
-  const mapSources = useStore((s) => s.mapSources);
+  const roadNetworkLayers = useStore((s) => s.roadNetworkLayers);
   const osm = useStore((s) => s.osm);
   const vessels = useStore((s) => s.vessels);
   const satellite = useStore((s) => s.satellite);
@@ -376,55 +378,16 @@ export function MapView() {
           id: "osm-landuse",
           data: osm.landuse as FeatureCollection,
           stroked: true,
-          filled: false,
+          filled: true,
+          getFillColor: (f: Feature) => landuseFillColor(f.properties),
           getLineColor: (f: Feature) => landuseColor(f.properties),
           getLineWidth: 2,
           lineWidthMinPixels: 1,
-        }),
-      );
-    }
-    if (layers.roads && mapSources.osmRoads && osm.roads) {
-      out.push(
-        new GeoJsonLayer({
-          id: "osm-roads",
-          data: osm.roads as FeatureCollection,
-          stroked: true,
-          getLineColor: (f: Feature) => roadColor(f.properties),
-          getLineWidth: (f: Feature) => roadWidth(f.properties),
-          lineWidthMinPixels: 1,
           pickable: true,
         }),
       );
     }
-    if (layers.bridges && mapSources.osmBridges && osm.bridges) {
-      out.push(
-        new GeoJsonLayer({
-          id: "osm-bridges",
-          data: osm.bridges as FeatureCollection,
-          stroked: true,
-          filled: true,
-          getLineColor: [255, 184, 74, 255],
-          getFillColor: [255, 184, 74, 80],
-          getLineWidth: 4,
-          lineWidthMinPixels: 3,
-          pointRadiusMinPixels: 5,
-          pickable: true,
-        }),
-        new TextLayer({
-          id: "osm-bridge-icons",
-          data: osm.bridges.features,
-          getPosition: (f: Feature) => featureLabelPosition(f),
-          getText: () => "🌉",
-          getSize: 16,
-          sizeMinPixels: 14,
-          sizeMaxPixels: 20,
-          getTextAnchor: "middle",
-          getAlignmentBaseline: "center",
-          pickable: true,
-        }),
-      );
-    }
-    if (layers.tunnels && mapSources.osmTunnels && osm.tunnels) {
+    if (osm.tunnels) {
       const tunnelSegments = tunnelPathSegments(osm.tunnels as FeatureCollection);
       if (tunnelSegments.length > 0) {
         out.push(
@@ -535,14 +498,8 @@ export function MapView() {
     return out;
   }, [
     layers.landuse,
-    layers.roads,
-    layers.bridges,
-    layers.tunnels,
     layers.infrastructure,
     facilityLayers,
-    mapSources.osmRoads,
-    mapSources.osmBridges,
-    mapSources.osmTunnels,
     osm,
     clusterZoom,
   ]);
@@ -754,13 +711,15 @@ export function MapView() {
     ];
   }, [layers.satellites, satelliteLayers.path, satelliteLayers.trajectory, satellite, mapZoom]);
 
-  const digiroadLayers = useMemo(() => {
-    if (!(layers.digiroad && digiroad)) return [];
+  const roadNetworkLayersMemo = useMemo(() => {
+    if (!layers.roadNetwork) return [];
     const out: any[] = [];
-    if (mapSources.analysisRoads && digiroad.segments.length > 0) {
+
+    // Road segments
+    if (roadNetworkLayers.roads && digiroad?.segments?.length) {
       out.push(
         new PathLayer({
-          id: "digiroad-roads",
+          id: "roadnet-roads",
           data: digiroad.segments,
           getPath: (d: DigiroadSegment) => d.geometry as [number, number][],
           getColor: (d: DigiroadSegment) => digiroadRoadColor(d.roadClass),
@@ -772,16 +731,18 @@ export function MapView() {
         }),
       );
     }
-    if (mapSources.analysisBridges && digiroad.bridges.length > 0) {
+
+    // Bridges
+    if (roadNetworkLayers.bridges && digiroad?.bridges?.length) {
       out.push(
         new ScatterplotLayer({
-          id: "digiroad-bridges",
+          id: "roadnet-bridges",
           data: digiroad.bridges,
           getPosition: (d: DigiroadBridge) => [d.lon, d.lat] as [number, number],
           getFillColor: (d: DigiroadBridge) =>
             d.loadCapacity != null && d.loadCapacity < 60
-              ? [255, 100, 60, 220]   // restricted bridge
-              : [255, 184, 74, 220],  // normal bridge
+              ? [255, 100, 60, 220]
+              : [255, 184, 74, 220],
           getRadius: 8,
           radiusMinPixels: 4,
           radiusMaxPixels: 12,
@@ -791,62 +752,156 @@ export function MapView() {
           getLineWidth: 2,
           lineWidthMinPixels: 1,
         }),
-        new TextLayer({
-          id: "digiroad-bridge-icons",
+        new IconLayer({
+          id: "roadnet-bridge-icons",
           data: digiroad.bridges,
           getPosition: (d: DigiroadBridge) => [d.lon, d.lat] as [number, number],
-          getText: () => "🌉",
-          getSize: 17,
-          sizeMinPixels: 15,
-          sizeMaxPixels: 21,
-          getTextAnchor: "middle",
-          getAlignmentBaseline: "center",
-          getPixelOffset: [0, -14],
+          getIcon: () => "bridge",
+          getSize: 24,
+          sizeMinPixels: 18,
+          sizeMaxPixels: 30,
+          iconAtlas: FACILITY_ICON_ATLAS,
+          iconMapping: FACILITY_ICON_MAPPING,
+          getColor: (d: DigiroadBridge) =>
+            d.loadCapacity != null && d.loadCapacity < 60
+              ? [255, 100, 60] : [255, 184, 74],
           pickable: true,
         }),
       );
     }
-    return out;
-  }, [layers.digiroad, digiroad, mapSources.analysisRoads, mapSources.analysisBridges]);
 
-  const chokepointLayers = useMemo(() => {
-    if (!(layers.chokepoints && chokepoints)) return [];
-    const out: any[] = [];
-    if (chokepoints.edges.length > 0) {
+    // Tunnels
+    if (roadNetworkLayers.tunnels && digiroad?.tunnels?.length) {
       out.push(
         new PathLayer({
-          id: "chokepoint-edges",
+          id: "roadnet-tunnels",
+          data: digiroad.tunnels,
+          getPath: (d: DigiroadTunnel) => d.geometry as [number, number][],
+          getColor: [140, 100, 180, 200],
+          getWidth: 4,
+          widthMinPixels: 2,
+          getDashArray: [8, 4],
+          dashJustified: true,
+          pickable: true,
+          jointRounded: true,
+          capRounded: true,
+          extensions: [new PathStyleExtension({ dash: true })],
+        } as any),
+        new IconLayer({
+          id: "roadnet-tunnel-icons",
+          data: digiroad.tunnels,
+          getPosition: (d: DigiroadTunnel) => d.center,
+          getIcon: () => "tunnel",
+          getSize: 24,
+          sizeMinPixels: 18,
+          sizeMaxPixels: 30,
+          iconAtlas: FACILITY_ICON_ATLAS,
+          iconMapping: FACILITY_ICON_MAPPING,
+          getColor: [140, 100, 180],
+          pickable: true,
+        }),
+      );
+    }
+
+    // Railways
+    if (roadNetworkLayers.railways) {
+      if (digiroad?.railSegments?.length && clusterZoom >= 8) {
+        out.push(
+          new PathLayer({
+            id: "roadnet-rail-lines",
+            data: digiroad.railSegments,
+            getPath: (d: RailSegment) => d.geometry as [number, number][],
+            getColor: [120, 120, 120, 200],
+            getWidth: 3,
+            widthMinPixels: 1,
+            getDashArray: [4, 2],
+            dashJustified: true,
+            pickable: true,
+            jointRounded: true,
+            capRounded: true,
+            extensions: [new PathStyleExtension({ dash: true })],
+          } as any),
+        );
+      }
+      if (digiroad?.railStations?.length) {
+        const stationsToShow = clusterZoom >= 10
+          ? digiroad.railStations
+          : digiroad.railStations.filter((s: RailStation) => !s.isHalt);
+        if (stationsToShow.length > 0) {
+          out.push(
+            new IconLayer({
+              id: "roadnet-rail-stations",
+              data: stationsToShow,
+              getPosition: (d: RailStation) => [d.lon, d.lat] as [number, number],
+              getIcon: () => "railStation",
+              getSize: (d: RailStation) => d.isHalt ? 18 : 26,
+              sizeMinPixels: 14,
+              sizeMaxPixels: 30,
+              iconAtlas: FACILITY_ICON_ATLAS,
+              iconMapping: FACILITY_ICON_MAPPING,
+              getColor: (d: RailStation) => d.isHalt ? [120, 120, 120] : [80, 80, 80],
+              pickable: true,
+            }),
+          );
+        }
+      }
+    }
+
+    // Critical road segments (formerly chokepoint edges)
+    if (roadNetworkLayers.criticalEdges && chokepoints?.edges?.length) {
+      out.push(
+        new PathLayer({
+          id: "roadnet-critical-edges",
           data: chokepoints.edges,
           getPath: (d: ChokepointEdge) => d.path,
           getColor: (d: ChokepointEdge) => chokepointEdgeColor(d.normalizedScore),
-          getWidth: (d: ChokepointEdge) => 2 + d.normalizedScore * 6,
-          widthMinPixels: 2,
+          getWidth: (d: ChokepointEdge) => 4 + d.normalizedScore * 8,
+          widthMinPixels: 3,
           pickable: true,
           jointRounded: true,
           capRounded: true,
         }),
       );
     }
-    if (chokepoints.nodes.length > 0) {
+
+    // Critical intersections (formerly chokepoint nodes)
+    if (roadNetworkLayers.intersections && chokepoints?.nodes?.length) {
+      // Outer glow ring for visibility
       out.push(
         new ScatterplotLayer({
-          id: "chokepoint-nodes",
+          id: "roadnet-intersections-glow",
+          data: chokepoints.nodes,
+          getPosition: (d: ChokepointNode) => [d.lon, d.lat] as [number, number],
+          getFillColor: (d: ChokepointNode) => {
+            const c = chokepointNodeColor(d.normalizedScore);
+            return [c[0], c[1], c[2], 80] as [number, number, number, number];
+          },
+          getRadius: (d: ChokepointNode) => 14 + d.normalizedScore * 20,
+          radiusMinPixels: 10,
+          radiusMaxPixels: 30,
+          pickable: false,
+        }),
+      );
+      out.push(
+        new ScatterplotLayer({
+          id: "roadnet-intersections",
           data: chokepoints.nodes,
           getPosition: (d: ChokepointNode) => [d.lon, d.lat] as [number, number],
           getFillColor: (d: ChokepointNode) => chokepointNodeColor(d.normalizedScore),
-          getRadius: (d: ChokepointNode) => 6 + d.normalizedScore * 14,
-          radiusMinPixels: 5,
-          radiusMaxPixels: 18,
+          getRadius: (d: ChokepointNode) => 8 + d.normalizedScore * 16,
+          radiusMinPixels: 6,
+          radiusMaxPixels: 22,
           pickable: true,
           stroked: true,
-          getLineColor: [255, 255, 255, 220],
+          getLineColor: [255, 255, 255, 240],
           getLineWidth: 2,
-          lineWidthMinPixels: 1,
+          lineWidthMinPixels: 1.5,
         }),
       );
     }
+
     return out;
-  }, [layers.chokepoints, chokepoints]);
+  }, [layers.roadNetwork, roadNetworkLayers, digiroad, chokepoints, clusterZoom]);
 
   // ── Supercluster index for cell towers ──────────────────────────
   const towerClusterIndex = useMemo(() => {
@@ -1008,9 +1063,9 @@ export function MapView() {
     const overlay = overlayRef.current;
     if (!overlay) return;
     overlay.setProps({
-      layers: [...mcooLayer, ...popLayer, ...osmLayers, ...digiroadLayers, ...chokepointLayers, ...celltowerLayers, ...aisLayer, ...satLayers],
+      layers: [...mcooLayer, ...popLayer, ...osmLayers, ...roadNetworkLayersMemo, ...celltowerLayers, ...aisLayer, ...satLayers],
     });
-  }, [mcooLayer, popLayer, osmLayers, digiroadLayers, chokepointLayers, celltowerLayers, aisLayer, satLayers]);
+  }, [mcooLayer, popLayer, osmLayers, roadNetworkLayersMemo, celltowerLayers, aisLayer, satLayers]);
 
   return (
     <div className="map-container map-view-wrap">
@@ -1107,20 +1162,36 @@ function vesselIconColor(shipType?: number): [number, number, number, number] {
 function mapTooltip({ object, layer }: any) {
   if (!object || !layer?.id) return null;
 
+  if (layer.id === "osm-landuse") {
+    return htmlTooltip(buildLanduseTooltipHtml(object.properties ?? {}));
+  }
   if (layer.id === "osm-infra" || layer.id === "osm-infra-icons") {
     return tooltip(buildFacilityTooltip(object.properties ?? {}));
   }
   if (layer.id === "osm-power" || layer.id === "osm-power-icons" || layer.id === "osm-pylon-icons") {
     return tooltip(buildPowerPlantTooltip(object.properties ?? {}));
   }
-  if (layer.id === "osm-bridges" || layer.id === "osm-bridge-icons") {
-    return tooltip(buildOsmBridgeTooltip(object.properties ?? {}));
+  if (layer.id === "roadnet-roads") {
+    return htmlTooltip(buildRoadSegmentTooltipHtml(object as DigiroadSegment));
   }
-  if (layer.id === "osm-tunnels") {
-    return tooltip(buildTunnelTooltip((object as TunnelPathSeg).properties ?? {}));
+  if (layer.id === "digiroad-bridges" || layer.id === "digiroad-bridge-icons"
+    || layer.id === "roadnet-bridges" || layer.id === "roadnet-bridge-icons") {
+    return htmlTooltip(buildDetailedBridgeTooltipHtml(object as DigiroadBridge));
   }
-  if (layer.id === "digiroad-bridges" || layer.id === "digiroad-bridge-icons") {
-    return tooltip(buildDetailedBridgeTooltip(object as DigiroadBridge));
+  if (layer.id === "roadnet-tunnels" || layer.id === "roadnet-tunnel-icons") {
+    return htmlTooltip(buildTunnelTooltipHtml(object as DigiroadTunnel));
+  }
+  if (layer.id === "roadnet-rail-stations") {
+    return htmlTooltip(buildRailStationTooltipHtml(object as RailStation));
+  }
+  if (layer.id === "roadnet-rail-lines") {
+    return htmlTooltip(buildRailLineTooltipHtml(object as RailSegment));
+  }
+  if (layer.id === "roadnet-intersections") {
+    return htmlTooltip(buildIntersectionTooltipHtml(object as ChokepointNode));
+  }
+  if (layer.id === "roadnet-critical-edges") {
+    return htmlTooltip(buildCriticalEdgeTooltipHtml(object as ChokepointEdge));
   }
   if (layer.id === "ais-vessels" || layer.id === "ais-vessel-icons") {
     return tooltip(buildVesselTooltip(object));
@@ -1135,6 +1206,169 @@ function tooltip(text: string) {
       whiteSpace: "pre-line",
     },
   };
+}
+
+function htmlTooltip(html: string) {
+  return { html, style: {} };
+}
+
+function ttRow(label: string, value: string | number | undefined, unit?: string): string {
+  if (value == null) return "";
+  return `<div><b>${label}:</b> ${value}${unit ? ` ${unit}` : ""}</div>`;
+}
+
+function buildDetailedBridgeTooltipHtml(bridge: DigiroadBridge): string {
+  const name = bridge.name ?? "Unnamed bridge";
+  const rows: string[] = [];
+  if (bridge.loadCapacity != null) rows.push(ttRow("Weight limit", bridge.loadCapacity, "t"));
+  if (bridge.heightLimit != null) rows.push(ttRow("Height limit", bridge.heightLimit, "m"));
+  if (bridge.maxAxleLoad != null) rows.push(ttRow("Axle load", bridge.maxAxleLoad, "t"));
+  if (bridge.width != null) rows.push(ttRow("Width", bridge.width, "m"));
+  if (bridge.length != null) rows.push(ttRow("Length", bridge.length, "m"));
+  if (bridge.material) rows.push(ttRow("Material", bridge.material));
+  if (bridge.structure) rows.push(ttRow("Structure", bridge.structure));
+  if (bridge.lanes != null) rows.push(ttRow("Lanes", bridge.lanes));
+  if (bridge.surface) rows.push(ttRow("Surface", bridge.surface));
+  if (bridge.condition) rows.push(ttRow("Condition", bridge.condition));
+  if (bridge.operator) rows.push(ttRow("Operator", bridge.operator));
+  if (bridge.ref) rows.push(ttRow("Ref", bridge.ref));
+
+  // Heavy vehicle assessment
+  const hvAssess = bridgeHeavyVehicleAssessment(bridge);
+  rows.push(`<div style="margin-top:4px;padding:3px 6px;border-radius:4px;font-size:11px;font-weight:600;background:${hvAssess.bg};color:${hvAssess.fg}">${hvAssess.icon} ${hvAssess.label}</div>`);
+
+  if (rows.length === 1) rows.unshift(`<div style="color:#93a4c1">No restriction data available</div>`);
+  const src = bridge.id.startsWith("mml/") ? "MML (Maanmittauslaitos)" : bridge.id.startsWith("restriction/") ? "OSM (restriction)" : "OpenStreetMap";
+  return `<div class="deck-tooltip-content">
+    <div class="deck-tooltip-title">🌉 ${name}</div>
+    ${rows.join("")}
+    <div style="color:#93a4c1;font-size:10px;margin-top:4px">Source: ${src}</div>
+  </div>`;
+}
+
+function bridgeHeavyVehicleAssessment(b: DigiroadBridge): { label: string; icon: string; bg: string; fg: string } {
+  if (b.loadCapacity != null) {
+    if (b.loadCapacity < 20) return { label: `Restricted — ${b.loadCapacity}t (light vehicles only)`, icon: "🚫", bg: "rgba(255,80,60,0.25)", fg: "#ff6b6b" };
+    if (b.loadCapacity < 40) return { label: `Limited — ${b.loadCapacity}t (no heavy armor)`, icon: "⚠️", bg: "rgba(240,192,64,0.25)", fg: "#f0c040" };
+    if (b.loadCapacity < 60) return { label: `Caution — ${b.loadCapacity}t (MLC check needed)`, icon: "⚠️", bg: "rgba(240,192,64,0.2)", fg: "#f0c040" };
+    return { label: `Passable — ${b.loadCapacity}t (heavy vehicles OK)`, icon: "✅", bg: "rgba(76,175,80,0.2)", fg: "#4caf50" };
+  }
+  return { label: "Weight limit unknown — verify before crossing", icon: "❓", bg: "rgba(147,164,193,0.15)", fg: "#93a4c1" };
+}
+
+function buildRoadSegmentTooltipHtml(seg: DigiroadSegment): string {
+  const rows: string[] = [];
+  rows.push(ttRow("Road class", seg.roadClassDesc));
+  if (seg.speedLimit != null) rows.push(ttRow("Speed limit", seg.speedLimit, "km/h"));
+  if (seg.surfaceType) rows.push(ttRow("Surface", seg.surfaceType));
+
+  // Vehicle suitability based on road class
+  const suit = roadVehicleSuitability(seg.roadClass);
+  rows.push(`<div style="margin-top:4px;padding:3px 6px;border-radius:4px;font-size:11px;background:${suit.bg};color:${suit.fg}">${suit.text}</div>`);
+
+  return `<div class="deck-tooltip-content">
+    <div class="deck-tooltip-title">🛣️ ${seg.roadClassDesc}</div>
+    ${rows.join("")}
+  </div>`;
+}
+
+function roadVehicleSuitability(roadClass: number): { text: string; bg: string; fg: string } {
+  switch (roadClass) {
+    case 1: return { text: "✅ All vehicles — motorway, heavy transport route", bg: "rgba(76,175,80,0.2)", fg: "#4caf50" };
+    case 2: return { text: "✅ All vehicles — trunk road, main supply route", bg: "rgba(76,175,80,0.2)", fg: "#4caf50" };
+    case 3: return { text: "✅ Heavy vehicles OK — regional main road", bg: "rgba(76,175,80,0.15)", fg: "#4caf50" };
+    case 4: return { text: "⚠️ Wide loads caution — regional road", bg: "rgba(240,192,64,0.2)", fg: "#f0c040" };
+    case 5: return { text: "⚠️ Limited capacity — connecting road", bg: "rgba(240,192,64,0.2)", fg: "#f0c040" };
+    case 6: return { text: "⚠️ Urban street — weight/size restrictions possible", bg: "rgba(240,192,64,0.15)", fg: "#f0c040" };
+    case 7: return { text: "🚫 Private road — permit required, may not support heavy vehicles", bg: "rgba(255,80,60,0.2)", fg: "#ff6b6b" };
+    default: return { text: "🚫 Forest/path — not suitable for heavy or wide vehicles", bg: "rgba(255,80,60,0.2)", fg: "#ff6b6b" };
+  }
+}
+
+function buildTunnelTooltipHtml(tunnel: DigiroadTunnel): string {
+  const name = tunnel.name ?? "Unnamed tunnel";
+  const rows: string[] = [];
+  if (tunnel.heightLimit != null) rows.push(ttRow("Height limit", tunnel.heightLimit, "m"));
+  if (tunnel.widthLimit != null) rows.push(ttRow("Width limit", tunnel.widthLimit, "m"));
+  if (tunnel.weightLimit != null) rows.push(ttRow("Weight limit", tunnel.weightLimit, "t"));
+  if (tunnel.length != null) rows.push(ttRow("Length", tunnel.length, "m"));
+  if (tunnel.lanes != null) rows.push(ttRow("Lanes", tunnel.lanes));
+  if (tunnel.surface) rows.push(ttRow("Surface", tunnel.surface));
+
+  // Vehicle restriction assessment
+  const restrictions: string[] = [];
+  if (tunnel.heightLimit != null && tunnel.heightLimit < 4.5) restrictions.push(`Height ≤${tunnel.heightLimit}m`);
+  if (tunnel.widthLimit != null && tunnel.widthLimit < 4.0) restrictions.push(`Width ≤${tunnel.widthLimit}m`);
+  if (tunnel.weightLimit != null && tunnel.weightLimit < 60) restrictions.push(`Weight ≤${tunnel.weightLimit}t`);
+  if (restrictions.length > 0) {
+    rows.push(`<div style="margin-top:4px;padding:3px 6px;border-radius:4px;font-size:11px;background:rgba(240,192,64,0.2);color:#f0c040">⚠️ Restricted: ${restrictions.join(", ")}</div>`);
+  } else if (tunnel.heightLimit == null && tunnel.widthLimit == null && tunnel.weightLimit == null) {
+    rows.push(`<div style="margin-top:4px;padding:3px 6px;border-radius:4px;font-size:11px;background:rgba(147,164,193,0.15);color:#93a4c1">❓ Restrictions unknown — verify before transit</div>`);
+  }
+
+  if (rows.length === 0) rows.push(`<div style="color:#93a4c1">No restriction data available</div>`);
+  return `<div class="deck-tooltip-content">
+    <div class="deck-tooltip-title">🚇 ${name}</div>
+    ${rows.join("")}
+    <div style="color:#93a4c1;font-size:10px;margin-top:4px">Source: OpenStreetMap</div>
+  </div>`;
+}
+
+function buildRailStationTooltipHtml(station: RailStation): string {
+  const name = station.name ?? (station.isHalt ? "Railway halt" : "Railway station");
+  const rows: string[] = [];
+  rows.push(ttRow("Type", station.isHalt ? "Halt" : "Station"));
+  if (station.operator) rows.push(ttRow("Operator", station.operator));
+  if (station.platforms != null) rows.push(ttRow("Platforms", station.platforms));
+  if (station.usage) rows.push(ttRow("Usage", station.usage));
+  return `<div class="deck-tooltip-content">
+    <div class="deck-tooltip-title">🚂 ${name}</div>
+    ${rows.join("")}
+    <div style="color:#93a4c1;font-size:10px;margin-top:4px">Source: OpenStreetMap</div>
+  </div>`;
+}
+
+function buildRailLineTooltipHtml(seg: RailSegment): string {
+  const name = seg.name ?? "Railway line";
+  const rows: string[] = [];
+  if (seg.usage) rows.push(ttRow("Usage", seg.usage));
+  if (seg.electrified) rows.push(ttRow("Electrified", seg.electrified));
+  if (seg.gauge != null) rows.push(ttRow("Gauge", seg.gauge, "mm"));
+  if (seg.maxSpeed != null) rows.push(ttRow("Max speed", seg.maxSpeed, "km/h"));
+  if (seg.operator) rows.push(ttRow("Operator", seg.operator));
+  if (seg.isBridge) rows.push(`<div><b>Railway bridge</b></div>`);
+  if (seg.isTunnel) rows.push(`<div><b>Railway tunnel</b></div>`);
+  return `<div class="deck-tooltip-content">
+    <div class="deck-tooltip-title">🛤️ ${name}</div>
+    ${rows.join("")}
+    <div style="color:#93a4c1;font-size:10px;margin-top:4px">Source: OpenStreetMap</div>
+  </div>`;
+}
+
+function buildIntersectionTooltipHtml(node: ChokepointNode): string {
+  const roads = node.roadNames.length > 0 ? node.roadNames.join(", ") : "Unnamed roads";
+  const critPct = (node.normalizedScore * 100).toFixed(0);
+  const critColor = node.normalizedScore > 0.7 ? "#ff6b6b" : node.normalizedScore > 0.4 ? "#f0c040" : "#ffb84a";
+  return `<div class="deck-tooltip-content">
+    <div class="deck-tooltip-title">🔀 Critical Intersection</div>
+    <div><b>Roads:</b> ${roads}</div>
+    <div><b>Connected:</b> ${node.connectedRoads} roads</div>
+    <div style="margin-top:4px;padding:3px 6px;border-radius:4px;font-weight:600;font-size:12px;background:rgba(255,100,60,0.2);color:${critColor}">Criticality: ${critPct}%</div>
+    <div style="color:#93a4c1;font-size:10px;margin-top:4px">Disruption here would force rerouting of ${critPct}% of shortest paths through this area</div>
+  </div>`;
+}
+
+function buildCriticalEdgeTooltipHtml(edge: ChokepointEdge): string {
+  const name = edge.roadName ?? "Unnamed road";
+  const critPct = (edge.normalizedScore * 100).toFixed(0);
+  const critColor = edge.normalizedScore > 0.7 ? "#ff6b6b" : edge.normalizedScore > 0.4 ? "#f0c040" : "#ffb84a";
+  return `<div class="deck-tooltip-content">
+    <div class="deck-tooltip-title">⚠️ Critical Road Segment</div>
+    <div><b>Road:</b> ${name}</div>
+    ${edge.roadClass ? `<div><b>Class:</b> ${edge.roadClass}</div>` : ""}
+    <div style="margin-top:4px;padding:3px 6px;border-radius:4px;font-weight:600;font-size:12px;background:rgba(255,100,60,0.2);color:${critColor}">Criticality: ${critPct}%</div>
+    <div style="color:#93a4c1;font-size:10px;margin-top:4px">Key route segment — loss would degrade network connectivity</div>
+  </div>`;
 }
 
 function buildFacilityTooltip(properties: Record<string, any>): string {
@@ -1222,36 +1456,6 @@ function isPowerWind(properties: Record<string, any> | null): boolean {
   return src.includes("wind");
 }
 
-function buildOsmBridgeTooltip(properties: Record<string, any>): string {
-  const lines = [properties.name ?? properties["name:fi"] ?? "Bridge", "Source: OpenStreetMap"];
-  appendBridgeMeasurements(lines, {
-    loadCapacity: parseNumericTag(properties.maxweight),
-    width: parseNumericTag(properties.width),
-    length: parseNumericTag(properties.length),
-  });
-  if (properties.bridge) lines.push(`Bridge tag: ${properties.bridge}`);
-  return lines.join("\n");
-}
-
-function buildTunnelTooltip(properties: Record<string, any>): string {
-  const hw = properties.highway != null ? String(properties.highway) : "road";
-  const lines = [
-    properties.name ?? properties["name:fi"] ?? "Tunnel",
-    `Highway: ${hw}`,
-  ];
-  if (properties.layer != null) lines.push(`Layer: ${properties.layer}`);
-  if (properties.tunnel && properties.tunnel !== "yes") lines.push(`Tunnel tag: ${properties.tunnel}`);
-  lines.push("Source: OpenStreetMap");
-  return lines.join("\n");
-}
-
-function buildDetailedBridgeTooltip(bridge: DigiroadBridge): string {
-  const lines = [bridge.name ?? "Bridge", "Source: OpenStreetMap bridge tags"];
-  appendBridgeMeasurements(lines, bridge);
-  if (bridge.condition) lines.push(`Condition: ${bridge.condition}`);
-  return lines.join("\n");
-}
-
 function buildVesselTooltip(vessel: { shipName?: string; mmsi: number; shipType?: number; destination?: string; speedKnots?: number; courseDeg?: number }): string {
   const lines = [vessel.shipName || `Vessel ${vessel.mmsi}`, `MMSI: ${vessel.mmsi}`];
   if (vessel.shipType != null) lines.push(`Ship type: ${vessel.shipType}`);
@@ -1259,15 +1463,6 @@ function buildVesselTooltip(vessel: { shipName?: string; mmsi: number; shipType?
   if (vessel.speedKnots != null) lines.push(`Speed: ${vessel.speedKnots.toFixed(1)} kn`);
   if (vessel.courseDeg != null) lines.push(`Course: ${vessel.courseDeg.toFixed(0)}°`);
   return lines.join("\n");
-}
-
-function appendBridgeMeasurements(
-  lines: string[],
-  bridge: { loadCapacity?: number; width?: number; length?: number },
-) {
-  lines.push(`Weight limit: ${formatMetric(bridge.loadCapacity, "t")}`);
-  lines.push(`Width: ${formatMetric(bridge.width, "m")}`);
-  lines.push(`Length: ${formatMetric(bridge.length, "m")}`);
 }
 
 function facilityType(properties: Record<string, any>): string {
@@ -1279,46 +1474,6 @@ function facilityType(properties: Record<string, any>): string {
   if (properties.aeroway === "aerodrome") return "Airport / Aerodrome";
   if (properties.man_made === "communications_tower") return "Communications Tower";
   return properties.amenity ?? properties.aeroway ?? properties.man_made ?? "Facility";
-}
-
-function parseNumericTag(value: unknown): number | undefined {
-  if (typeof value !== "string" && typeof value !== "number") return undefined;
-  const parsed = Number.parseFloat(String(value));
-  return Number.isFinite(parsed) ? parsed : undefined;
-}
-
-function formatMetric(value: number | undefined, unit: string): string {
-  return value == null ? "Unknown" : `${value} ${unit}`;
-}
-
-function roadColor(p: any): [number, number, number, number] {
-  switch (p?.highway) {
-    case "motorway":
-    case "trunk":
-      return [255, 100, 80, 230];
-    case "primary":
-      return [255, 180, 80, 230];
-    case "secondary":
-      return [255, 220, 120, 220];
-    case "tertiary":
-      return [220, 220, 220, 200];
-    default:
-      return [180, 180, 180, 180];
-  }
-}
-
-function roadWidth(p: any): number {
-  switch (p?.highway) {
-    case "motorway":
-    case "trunk":
-      return 4;
-    case "primary":
-      return 3;
-    case "secondary":
-      return 2;
-    default:
-      return 1;
-  }
 }
 
 function infraColor(p: any): [number, number, number, number] {
@@ -1339,7 +1494,48 @@ function landuseColor(p: any): [number, number, number, number] {
   if (p?.landuse === "military") return [255, 80, 80, 220];
   if (p?.landuse === "industrial") return [180, 140, 60, 180];
   if (p?.landuse === "residential") return [220, 180, 140, 180];
+  if (p?.landuse === "farmland" || p?.landuse === "meadow") return [180, 200, 100, 180];
+  if (p?.landuse === "commercial" || p?.landuse === "retail") return [200, 160, 120, 180];
+  if (p?.landuse === "cemetery") return [140, 160, 140, 180];
+  if (p?.leisure === "park" || p?.leisure === "garden") return [100, 180, 100, 180];
   return [160, 160, 160, 160];
+}
+
+function landuseFillColor(_p: any): [number, number, number, number] {
+  return [60, 180, 80, 40];
+}
+
+function landuseLabel(p: Record<string, any>): { type: string; description: string } {
+  if (p.landuse === "forest" || p.natural === "wood") return { type: "Forest", description: "Wooded area — may restrict vehicle movement and limit visibility" };
+  if (p.landuse === "wetland" || p.natural === "wetland") return { type: "Wetland", description: "Marshy/boggy terrain — NO-GO for wheeled vehicles, SLOW-GO for tracked" };
+  if (p.natural === "water") return { type: "Water body", description: "Lake, river, or reservoir — obstacle requiring bridging or bypass" };
+  if (p.landuse === "military") return { type: "Military area", description: "Restricted military zone — access controlled" };
+  if (p.landuse === "industrial") return { type: "Industrial area", description: "Industrial zone — hard surfaces, potential logistics hub" };
+  if (p.landuse === "residential") return { type: "Residential area", description: "Built-up area — urban terrain, limited maneuver space" };
+  if (p.landuse === "farmland" || p.landuse === "meadow") return { type: "Agricultural land", description: "Open terrain — GO for most vehicles when dry, SLOW-GO when wet" };
+  if (p.landuse === "commercial" || p.landuse === "retail") return { type: "Commercial area", description: "Built-up commercial zone — urban terrain" };
+  if (p.landuse === "cemetery") return { type: "Cemetery", description: "Cemetery — restricted terrain" };
+  if (p.leisure === "park" || p.leisure === "garden") return { type: "Park / Garden", description: "Green space — generally passable but may have obstacles" };
+  if (p.natural === "heath" || p.natural === "scrub") return { type: "Heath / Scrub", description: "Low vegetation — generally passable" };
+  if (p.natural === "bare_rock" || p.natural === "scree") return { type: "Rocky terrain", description: "Exposed rock — SLOW-GO, difficult for wheeled vehicles" };
+  if (p.landuse === "quarry") return { type: "Quarry", description: "Excavation site — restricted access" };
+  if (p.landuse) return { type: p.landuse.charAt(0).toUpperCase() + p.landuse.slice(1).replace(/_/g, " "), description: "" };
+  if (p.natural) return { type: p.natural.charAt(0).toUpperCase() + p.natural.slice(1).replace(/_/g, " "), description: "" };
+  if (p.leisure) return { type: p.leisure.charAt(0).toUpperCase() + p.leisure.slice(1).replace(/_/g, " "), description: "" };
+  return { type: "Land cover", description: "" };
+}
+
+function buildLanduseTooltipHtml(p: Record<string, any>): string {
+  const { type, description } = landuseLabel(p);
+  const rows: string[] = [];
+  if (p.name || p["name:fi"]) rows.push(`<div><b>${p.name ?? p["name:fi"]}</b></div>`);
+  rows.push(`<div><b>Type:</b> ${type}</div>`);
+  if (p.area) rows.push(ttRow("Area", p.area));
+  if (description) rows.push(`<div style="margin-top:4px;color:#93a4c1;font-size:11px">${description}</div>`);
+  return `<div class="deck-tooltip-content">
+    <div class="deck-tooltip-title">🗺️ Land Use / Cover</div>
+    ${rows.join("")}
+  </div>`;
 }
 
 function satTrackColor(name: string): [number, number, number, number] {
@@ -1378,7 +1574,7 @@ const CELLTOWER_ICON_ATLAS =
 const FACILITY_ICON_ATLAS =
   "data:image/svg+xml;utf8," +
   encodeURIComponent(
-    `<svg xmlns="http://www.w3.org/2000/svg" width="640" height="64" viewBox="0 0 640 64">
+    `<svg xmlns="http://www.w3.org/2000/svg" width="832" height="64" viewBox="0 0 832 64">
       <!-- hospital: "H" in circle (0,0) -->
       <g fill="white" transform="translate(0,0)">
         <circle cx="32" cy="32" r="24" fill="none" stroke="white" stroke-width="4"/>
@@ -1451,6 +1647,28 @@ const FACILITY_ICON_ATLAS =
         <circle cx="32" cy="22" r="3"/>
         <path d="M32 34l-8 22h16z"/>
       </g>
+      <!-- bridge (640,0): arch over road -->
+      <g fill="white" transform="translate(640,0)">
+        <path d="M8 44h48" stroke="white" stroke-width="3" fill="none" stroke-linecap="round"/>
+        <path d="M12 44c0-16 10-28 20-28s20 12 20 28" stroke="white" stroke-width="3" fill="none"/>
+        <rect x="18" y="44" width="4" height="12" rx="1"/>
+        <rect x="30" y="44" width="4" height="12" rx="1"/>
+        <rect x="42" y="44" width="4" height="12" rx="1"/>
+      </g>
+      <!-- tunnel (704,0): portal arch -->
+      <g fill="white" transform="translate(704,0)">
+        <path d="M10 54h44" stroke="white" stroke-width="3" fill="none" stroke-linecap="round"/>
+        <path d="M12 54V32a20 20 0 0 1 40 0v22" stroke="white" stroke-width="3" fill="none"/>
+        <path d="M18 54V36a14 14 0 0 1 28 0v18" stroke="white" stroke-width="2" fill="none" stroke-dasharray="3 2"/>
+      </g>
+      <!-- rail station (768,0): building with platform -->
+      <g fill="white" transform="translate(768,0)">
+        <rect x="16" y="20" width="32" height="28" rx="3"/>
+        <path d="M12 20l20-12 20 12" stroke="white" stroke-width="3" fill="none" stroke-linejoin="round"/>
+        <rect x="12" y="48" width="40" height="6" rx="2"/>
+        <rect x="24" y="28" width="16" height="12" rx="2" fill="none" stroke="white" stroke-width="2"/>
+        <path d="M32 28v12" stroke="white" stroke-width="1.5"/>
+      </g>
     </svg>`,
   );
 
@@ -1466,6 +1684,9 @@ const FACILITY_ICON_MAPPING: Record<string, { x: number; y: number; width: numbe
   wind:     { x: ICON_W*7, y: 0, width: ICON_W, height: ICON_W, mask: true },
   pylon:    { x: ICON_W*8, y: 0, width: ICON_W, height: ICON_W, mask: true },
   facility: { x: ICON_W*9, y: 0, width: ICON_W, height: ICON_W, mask: true },
+  bridge:      { x: ICON_W*10, y: 0, width: ICON_W, height: ICON_W, mask: true },
+  tunnel:      { x: ICON_W*11, y: 0, width: ICON_W, height: ICON_W, mask: true },
+  railStation: { x: ICON_W*12, y: 0, width: ICON_W, height: ICON_W, mask: true },
 };
 
 const SATELLITE_ICON_ATLAS =
