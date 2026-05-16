@@ -23,7 +23,9 @@ export function towerKey(t: CellTower): string {
 }
 import type { Feature, Polygon } from "geojson";
 
-export type OsmLayerId = "roads" | "bridges" | "infrastructure" | "landuse";
+export type OsmLayerId = "roads" | "bridges" | "tunnels" | "infrastructure" | "landuse";
+
+export type MapViewMode = "classic" | "terrain";
 
 export type LayerId =
   | "infrastructure"
@@ -34,7 +36,8 @@ export type LayerId =
   | "mcoo"
   | "roadNetwork"
   | "celltowers"
-  | "terrain3d";
+  | "terrain3d"
+  | "buildings";
 
 export interface VisibleLayers {
   infrastructure: boolean;
@@ -46,6 +49,7 @@ export interface VisibleLayers {
   roadNetwork: boolean;
   celltowers: boolean;
   terrain3d: boolean;
+  buildings: boolean;
 }
 
 export interface VisibleSatelliteLayers {
@@ -108,6 +112,9 @@ interface AppState {
   toggleFacilityLayer: (l: keyof VisibleFacilityLayers) => void;
   roadNetworkLayers: VisibleRoadNetworkLayers;
   toggleRoadNetworkLayer: (l: keyof VisibleRoadNetworkLayers) => void;
+
+  mapViewMode: MapViewMode;
+  toggleMapViewMode: () => void;
 
   osm: Partial<Record<OsmLayerId, OsmFeatureCollection>>;
   setOsm: (l: OsmLayerId, fc: OsmFeatureCollection) => void;
@@ -173,6 +180,7 @@ export const useStore = create<AppState>((set) => ({
     roadNetwork: false,
     celltowers: false,
     terrain3d: false,
+    buildings: false,
   },
   toggleLayer: (l) =>
     set((s) => ({ layers: { ...s.layers, [l]: !s.layers[l] } })),
@@ -209,6 +217,10 @@ export const useStore = create<AppState>((set) => ({
   },
   toggleRoadNetworkLayer: (l) =>
     set((s) => ({ roadNetworkLayers: { ...s.roadNetworkLayers, [l]: !s.roadNetworkLayers[l] } })),
+
+  mapViewMode: "classic" as MapViewMode,
+  toggleMapViewMode: () =>
+    set((s) => ({ mapViewMode: s.mapViewMode === "classic" ? "terrain" : "classic" as MapViewMode })),
 
   osm: {},
   setOsm: (l, fc) => set((s) => ({ osm: { ...s.osm, [l]: fc } })),

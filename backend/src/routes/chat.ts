@@ -123,7 +123,7 @@ function planningStatuses(brief: MissionBrief, context: MissionContextSummary): 
     { stage: "context", label: `Reading operational picture for ${context.regionName}`, progress: 66 },
     {
       stage: "context",
-      label: `Using roads, bridges, ${context.vesselCount} vessels, and ${context.satellitePasses} satellite passes`,
+      label: `Using roads, bridges, tunnels (${context.tunnelsLoaded}), ${context.vesselCount} vessels, and ${context.satellitePasses} satellite passes`,
       progress: 76,
     },
     { stage: "model", label: "Generating candidate course of action with the local model", progress: 88 },
@@ -228,7 +228,7 @@ async function buildMissionPlan(brief: MissionBrief, context: MissionContextSumm
           {
             role: "system",
             content:
-              "You are a military mission-planning assistant. Use only the supplied mission brief and operational context. You must explicitly incorporate map and API context when it is relevant: roads, bridges, restricted bridges, mobility classification, chokepoints, population centers, live maritime contacts, satellite passes, weather, and illumination. Return concise JSON with keys summary, recommendedApproach, keyRisks, dataUsed. recommendedApproach, keyRisks, and dataUsed must be arrays of short strings.",
+              "You are a military mission-planning assistant. Use only the supplied mission brief and operational context. You must explicitly incorporate map and API context when it is relevant: roads, bridges, tunnels, restricted bridges, mobility classification, chokepoints, population centers, live maritime contacts, satellite passes, weather, and illumination. Return concise JSON with keys summary, recommendedApproach, keyRisks, dataUsed. recommendedApproach, keyRisks, and dataUsed must be arrays of short strings.",
           },
           {
             role: "user",
@@ -281,7 +281,7 @@ async function streamMissionPlan(
           {
             role: "system",
             content:
-              "You are a military mission-planning assistant. Use only the supplied mission brief and operational context. You must explicitly incorporate map and API context when it is relevant: roads, bridges, restricted bridges, mobility classification, chokepoints, population centers, live maritime contacts, satellite passes, weather, and illumination. Return concise JSON with keys summary, recommendedApproach, keyRisks, dataUsed. recommendedApproach, keyRisks, and dataUsed must be arrays of short strings.",
+              "You are a military mission-planning assistant. Use only the supplied mission brief and operational context. You must explicitly incorporate map and API context when it is relevant: roads, bridges, tunnels, restricted bridges, mobility classification, chokepoints, population centers, live maritime contacts, satellite passes, weather, and illumination. Return concise JSON with keys summary, recommendedApproach, keyRisks, dataUsed. recommendedApproach, keyRisks, and dataUsed must be arrays of short strings.",
           },
           {
             role: "user",
@@ -440,7 +440,7 @@ function buildFallbackPlan(brief: MissionBrief, context: MissionContextSummary):
     ],
     dataUsed: [
       "Mission brief",
-      "Roads and bridges",
+      "Roads, bridges, and tunnels",
       "Live maritime contacts",
       "Satellite overpasses",
       "Weather",

@@ -39,7 +39,7 @@ export function App() {
       const osmTask = (async () => {
         // Fetch all OSM layers in parallel (proxy adds latency)
         await Promise.allSettled(
-          (["roads", "bridges", "infrastructure", "landuse"] as const).map(async (layer) => {
+          (["roads", "bridges", "tunnels", "infrastructure", "landuse"] as const).map(async (layer) => {
             try {
               const fc = await api.osm(layer, bbox);
               if (!cancelled) setOsm(layer, fc);
