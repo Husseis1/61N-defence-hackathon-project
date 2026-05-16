@@ -94,10 +94,12 @@ export function registerChatRoutes(app: Hono) {
             (status) => send("status", status),
             (draft) => send("draft", draft),
           );
+          const plan = await buildMissionPlan(brief, payload.context);
           send("result", {
             reply,
             brief,
             readyForPlan: true,
+            plan,
           } satisfies MissionChatResponse);
           controller.close();
           return;
@@ -189,7 +191,14 @@ function mergeBrief(message: string, current: MissionBrief): MissionBrief {
   if (!next.support && /(isr|fires|engineer|logistics|medevac|support|air)/i.test(lowered)) {
     next.support = normalized;
   }
+  if (REQUIRED_FIELDS.every((field) => current[field]) && !briefChanged(current, next)) {
+    next.constraints = [current.constraints, `Additional update: ${normalized}`].filter(Boolean).join(" ");
+  }
   return next;
+}
+
+function briefChanged(current: MissionBrief, next: MissionBrief): boolean {
+  return Object.keys(next).some((key) => current[key as keyof MissionBrief] !== next[key as keyof MissionBrief]);
 }
 
 function parseTemplateFields(message: string): MissionBrief {

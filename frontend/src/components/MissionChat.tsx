@@ -1,15 +1,16 @@
-import { FormEvent, useMemo, useState } from "react";
+import { FormEvent, KeyboardEvent, useMemo, useState } from "react";
 import ReactMarkdown from "react-markdown";
 import { api, type MissionBrief, type MissionContextSummary, type MissionPlan, type MissionPlanningStatus } from "../api";
 import { REGION_PRESETS, useStore } from "../store";
 
 type Message = { role: "assistant" | "user"; content: string };
+type PlanVersion = { version: string; brief: MissionBrief; plan: MissionPlan };
 const EXAMPLE_BRIEF = {
-  objective: "Secure the main ferry corridor and maintain freedom of movement between key islands.",
-  endState: "Friendly forces control the corridor, civilians remain protected, and logistics can move safely.",
-  forces: "One infantry company, two patrol boats, engineer support, and small UAV ISR.",
-  constraints: "Minimize civilian disruption, avoid damage to bridges, and keep weapons tight near settlements.",
-  timeline: "Complete initial control within 24 hours and sustain for 72 hours.",
+  objective: "Evacuate civilians from Geta to Turku",
+  endState: "Save civilians",
+  forces: "Ships and transportation aircrafts.",
+  constraints: "Stormy weather",
+  timeline: "2 hours",
 };
 
 export function MissionChat({ onClose }: { onClose: () => void }) {
@@ -32,14 +33,13 @@ export function MissionChat({ onClose }: { onClose: () => void }) {
     constraints: "",
     timeline: "",
   });
-  const [plan, setPlan] = useState<MissionPlan>();
+  const [planVersions, setPlanVersions] = useState<PlanVersion[]>([]);
   const [messages, setMessages] = useState<Message[]>([
     {
       role: "assistant",
       content: "Fill in the starter brief below. I will ask follow-up questions where the plan is still thin.",
     },
   ]);
-  const [planInserted, setPlanInserted] = useState(false);
   const [draft, setDraft] = useState("");
   const [pending, setPending] = useState(false);
   const [started, setStarted] = useState(false);
@@ -49,6 +49,7 @@ export function MissionChat({ onClose }: { onClose: () => void }) {
   const [playbackError, setPlaybackError] = useState("");
   const scenarioPlayback = useStore((s) => s.scenarioPlayback);
   const setScenarioPlayback = useStore((s) => s.setScenarioPlayback);
+  const latestPlan = planVersions[planVersions.length - 1];
   const context = useMemo<MissionContextSummary>(() => {
     const preset = REGION_PRESETS[region];
     return {
@@ -130,8 +131,8 @@ export function MissionChat({ onClose }: { onClose: () => void }) {
       const response = await api.chatStream(next, brief, context, "chat", setPlanningStatus, (draft) => setDraftPlan(draft.content));
       setBrief(response.brief);
       if (response.plan) {
-        setPlan(response.plan);
-        if (!planInserted) setPlanInserted(true);
+        setPlanVersions((items) => [...items, makeNextPlanVersion(items, response.brief, response.plan!)]);
+        setScenarioPlayback(null);
       }
       setMessages((items) => [...items, { role: "assistant", content: response.reply }]);
     } catch {
@@ -147,6 +148,12 @@ export function MissionChat({ onClose }: { onClose: () => void }) {
       setPlanningStatus(undefined);
       setDraftPlan("");
     }
+  }
+
+  function submitOnEnter(event: KeyboardEvent<HTMLTextAreaElement>) {
+    if (event.key !== "Enter" || event.shiftKey) return;
+    event.preventDefault();
+    event.currentTarget.form?.requestSubmit();
   }
 
   async function submitStarterBrief(event: FormEvent) {
@@ -170,8 +177,7 @@ export function MissionChat({ onClose }: { onClose: () => void }) {
       const response = await api.chatStream(starterMessage, brief, context, "plan", setPlanningStatus, (draft) => setDraftPlan(draft.content));
       setBrief(response.brief);
       if (response.plan) {
-        setPlan(response.plan);
-        if (!planInserted) setPlanInserted(true);
+        setPlanVersions((items) => [...items, makeNextPlanVersion(items, response.brief, response.plan!)]);
       }
       setMessages((items) => [...items, { role: "assistant", content: response.reply }]);
       setStarted(true);
@@ -219,26 +225,6 @@ export function MissionChat({ onClose }: { onClose: () => void }) {
               </div>
             ) : (
               <p className="user">{message.content}</p>
-            )}
-            {planInserted && plan && message.role === "user" && messages.findIndex((item) => item.role === "user") === index && (
-              <PlanSummary
-                brief={brief}
-                context={context}
-                plan={plan}
-                playbackPending={playbackPending}
-                playbackReady={!!scenarioPlayback}
-                onBuildPlayback={async () => {
-                  setPlaybackPending(true);
-                  setPlaybackError("");
-                  try {
-                    setScenarioPlayback(await api.playback(brief, context, plan));
-                  } catch {
-                    setPlaybackError("Map playback could not be generated.");
-                  } finally {
-                    setPlaybackPending(false);
-                  }
-                }}
-              />
             )}
           </div>
         ))}
@@ -290,11 +276,54 @@ export function MissionChat({ onClose }: { onClose: () => void }) {
         </div>
       )}
 
+      {latestPlan && (
+        <div className="playback-controls">
+          <div>
+            <span>Latest operational plan</span>
+            <strong>{latestPlan.version}</strong>
+          </div>
+          <button
+            type="button"
+            disabled={playbackPending}
+            onClick={async () => {
+              setPlaybackPending(true);
+              setPlaybackError("");
+              try {
+                setScenarioPlayback(await api.playback(latestPlan.brief, context, latestPlan.plan));
+              } catch {
+                setPlaybackError("Map playback could not be generated.");
+              } finally {
+                setPlaybackPending(false);
+              }
+            }}
+          >
+            {playbackPending ? "Building playback..." : scenarioPlayback ? "Refresh playback" : "Animate on map"}
+          </button>
+        </div>
+      )}
+
+      {playbackError && <p className="playback-error">{playbackError}</p>}
+
+      {planVersions.length > 0 && (
+        <div className="plan-history">
+          {planVersions.map((entry) => (
+            <PlanSummary
+              key={entry.version}
+              brief={entry.brief}
+              context={context}
+              plan={entry.plan}
+              version={entry.version}
+            />
+          ))}
+        </div>
+      )}
+
       {started && (
         <form className="chat-form" onSubmit={submit}>
           <textarea
             value={draft}
             onChange={(event) => setDraft(event.target.value)}
+            onKeyDown={submitOnEnter}
             placeholder="Add detail or answer the next question..."
           />
           <button aria-label="Send message" disabled={pending}>
@@ -302,8 +331,6 @@ export function MissionChat({ onClose }: { onClose: () => void }) {
           </button>
         </form>
       )}
-
-      {playbackError && <p className="playback-error">{playbackError}</p>}
 
     </section>
   );
@@ -313,22 +340,18 @@ function PlanSummary({
   brief,
   context,
   plan,
-  playbackPending,
-  playbackReady,
-  onBuildPlayback,
+  version,
 }: {
   brief: MissionBrief;
   context: MissionContextSummary;
   plan: MissionPlan;
-  playbackPending: boolean;
-  playbackReady: boolean;
-  onBuildPlayback: () => Promise<void>;
+  version: string;
 }) {
   return (
     <div className="plan-summary">
       <div className="plan-summary-header">
-        <h3>Initial Plan</h3>
-        <button type="button" onClick={() => downloadPlanPdf(brief, context, plan)}>
+        <h3>Operational Plan {version}</h3>
+        <button type="button" onClick={() => downloadPlanPdf(brief, context, plan, version)}>
           Export PDF
         </button>
       </div>
@@ -340,18 +363,13 @@ function PlanSummary({
       <ul>
         {plan.keyRisks.map((item) => <li key={item}>{item}</li>)}
       </ul>
-      <div className="plan-actions">
-        <button type="button" disabled={playbackPending} onClick={() => void onBuildPlayback()}>
-          {playbackPending ? "Building playback..." : playbackReady ? "Refresh playback" : "Animate on map"}
-        </button>
-      </div>
     </div>
   );
 }
 
-function downloadPlanPdf(brief: MissionBrief, context: MissionContextSummary, plan: MissionPlan) {
+function downloadPlanPdf(brief: MissionBrief, context: MissionContextSummary, plan: MissionPlan, version: string) {
   const lines = [
-    "Mission Plan",
+    `Operational Plan ${version}`,
     `Region: ${context.regionName}`,
     `Generated: ${new Date().toLocaleString()}`,
     "",
@@ -379,9 +397,17 @@ function downloadPlanPdf(brief: MissionBrief, context: MissionContextSummary, pl
   const url = URL.createObjectURL(new Blob([pdf], { type: "application/pdf" }));
   const anchor = document.createElement("a");
   anchor.href = url;
-  anchor.download = `${slugify(context.regionName)}-mission-plan.pdf`;
+  anchor.download = `${slugify(context.regionName)}-operational-plan-${version}.pdf`;
   anchor.click();
   URL.revokeObjectURL(url);
+}
+
+function makeNextPlanVersion(items: PlanVersion[], brief: MissionBrief, plan: MissionPlan): PlanVersion {
+  return {
+    version: `v1.${items.length + 1}`,
+    brief: { ...brief },
+    plan,
+  };
 }
 
 function buildTextPdf(lines: string[]): string {
