@@ -13,6 +13,18 @@ import type {
 } from "@ipb/shared";
 
 const BASE = ""; // proxied via Vite dev server / same-origin in prod
+const CHAT_BASE = import.meta.env.VITE_CHAT_API_BASE_URL ?? "http://localhost:8000";
+
+export type MissionBrief = {
+  objective?: string | null;
+  forces?: string | null;
+  roe?: string | null;
+  timeline?: string | null;
+};
+
+export type MissionPlan = {
+  summary: string;
+};
 
 async function getJson<T>(path: string): Promise<T> {
   const res = await fetch(`${BASE}${path}`);
@@ -43,4 +55,18 @@ export const api = {
     getJson<DigiroadAnalysis>(`/api/digiroad?${bboxQ(bbox)}`),
   chokepoints: (bbox: BBox) =>
     getJson<ChokepointAnalysis>(`/api/chokepoints?${bboxQ(bbox)}`),
+  chat: async (message: string, aoiId: string, brief: MissionBrief) => {
+    const res = await fetch(`${CHAT_BASE}/api/chat`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ message, aoi_id: aoiId, brief }),
+    });
+    if (!res.ok) throw new Error(`/api/chat -> HTTP ${res.status}`);
+    return (await res.json()) as {
+      reply: string;
+      brief: MissionBrief;
+      ready_for_plan: boolean;
+      plan?: MissionPlan;
+    };
+  },
 };
