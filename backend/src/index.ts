@@ -1,12 +1,14 @@
 import { config as loadDotenv } from "dotenv";
 import { fileURLToPath } from "node:url";
 import { dirname, resolve } from "node:path";
+import { existsSync, readFileSync } from "node:fs";
 // Load .env from the repo root (one level above backend/).
 const __dirname = dirname(fileURLToPath(import.meta.url));
 loadDotenv({ path: resolve(__dirname, "../../.env") });
 loadDotenv({ path: resolve(__dirname, "../.env"), override: false });
 
 import { serve } from "@hono/node-server";
+import { serveStatic } from "@hono/node-server/serve-static";
 import { Hono } from "hono";
 import { cors } from "hono/cors";
 import { logger } from "hono/logger";
@@ -28,7 +30,7 @@ const app = new Hono();
 app.use("*", logger());
 app.use("*", cors({ origin: "*" }));
 
-app.get("/", (c) =>
+app.get("/api", (c) =>
   c.json({
     name: "IPB Automation Backend",
     version: "0.1.0",
@@ -51,6 +53,14 @@ registerMcooRoutes(app);
 registerDigiroadRoutes(app);
 registerChokepointRoutes(app);
 registerCellTowerRoutes(app);
+
+const frontendDist = resolve(__dirname, "../../frontend/dist");
+const frontendIndex = resolve(frontendDist, "index.html");
+if (existsSync(frontendIndex)) {
+  const indexHtml = readFileSync(frontendIndex, "utf8");
+  app.use("*", serveStatic({ root: frontendDist }));
+  app.get("*", (c) => c.html(indexHtml));
+}
 
 const port = Number(process.env.PORT ?? 3001);
 serve({ fetch: app.fetch, port }, (info) => {

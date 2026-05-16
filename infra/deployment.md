@@ -1,24 +1,44 @@
 # Deployment
 
-## Backend on Render
+Recommended setup:
 
-1. Create a new Web Service from this repository.
-2. Use `apps/api` as the root directory.
-3. Select `Docker` as the language/runtime.
-4. Select the free instance type.
-5. Add any live AI provider secrets you want to use, such as `OPENAI_API_KEY`.
-6. Deploy. The service will expose `/health`, `/api/*`, and `/docs`.
+- Entire application: Render web service
 
-## Frontend on Vercel
+The active application lives in `frontend/`, `backend/`, and `shared/`. The
+older `apps/` prototype is not the deployment target for this repo anymore.
 
-1. Import the same repository.
-2. Set the project root to `apps/web`.
-3. Add `VITE_API_BASE_URL` pointing at the Render backend URL.
-4. Add `CESIUM_ION_TOKEN` only if you want Cesium ion terrain/assets.
-5. Deploy.
+## 1. Before you deploy
 
-## Free-tier behavior
+1. Rotate any real API keys that have been shared outside your machine.
+2. Copy `.env.example` to `.env` for local work.
+3. Keep `.env` out of Git. Add production secrets through the hosting dashboards.
 
-- Vercel is suitable for the static frontend.
-- Render free web services sleep after inactivity, so the first API request after idle can be slow.
-- The prototype is stateless; no persistent disk or database is required.
+Required backend variables:
+
+- `API_KEY_MARITIME`
+- `API_KEY_MML`
+- `API_KEY_N2YO`
+- `API_KEY_OPENCELL`
+
+Optional backend variables:
+
+- `OLLAMA_BASE_URL`
+- `OLLAMA_MODEL`
+
+## 2. Deploy the whole app on Render
+
+1. Push this repository to GitHub.
+2. In Render, choose `New` -> `Blueprint` and connect the repository.
+3. Render will read the root `render.yaml` and create `ipb-automation`.
+4. Add the real backend secret values when Render asks for unsynced variables.
+5. Deploy and wait for `/api/health` to return `{"status":"ok", ...}`.
+
+The Render build runs from the monorepo root, builds `frontend/`, then builds
+`backend/`. In production the backend serves `frontend/dist`, so the UI and API
+share one public domain and no frontend deployment is needed.
+
+## 3. Free-tier behavior
+
+- Render free web services can spin down when idle, so the first API request
+  after inactivity can be slower.
+- This app is stateless, so it does not require a database or persistent disk.

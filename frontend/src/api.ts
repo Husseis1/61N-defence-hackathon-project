@@ -19,7 +19,7 @@ import type {
   MissionPlan,
 } from "@ipb/shared";
 
-const BASE = ""; // proxied via Vite dev server / same-origin in prod
+const BASE = (import.meta.env.VITE_API_BASE_URL ?? "").replace(/\/$/, "");
 
 async function getJson<T>(path: string): Promise<T> {
   const res = await fetch(`${BASE}${path}`);
