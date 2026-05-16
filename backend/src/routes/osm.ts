@@ -112,13 +112,19 @@ function overpassToGeoJson(data: { elements: OverpassElement[] }): Feature<Geome
       });
     } else if (el.type === "way" && el.geometry?.length) {
       const coords = el.geometry.map((p) => [p.lon, p.lat]);
-      // Closed ways = polygons when first==last; for simplicity treat all as LineString.
-      // Land-use polygons are still useful as outlines for the hackathon demo.
+      // Detect closed ways (first === last coordinate) → return as Polygon so
+      // deck.gl GeoJsonLayer can fill them. Open ways (roads, waterways) stay as LineString.
+      const isClosed =
+        coords.length >= 4 &&
+        coords[0][0] === coords[coords.length - 1][0] &&
+        coords[0][1] === coords[coords.length - 1][1];
       features.push({
         type: "Feature",
         id: `way/${el.id}`,
         properties: { osm_id: el.id, osm_type: "way", ...(el.tags ?? {}) },
-        geometry: { type: "LineString", coordinates: coords },
+        geometry: isClosed
+          ? { type: "Polygon", coordinates: [coords] }
+          : { type: "LineString", coordinates: coords },
       });
     } else if (el.type === "way" && el.center) {
       // `out center` returns centroid instead of full geometry — treat as Point.

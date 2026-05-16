@@ -52,6 +52,12 @@ const MCC_CONFIGS: MccConfig[] = [
     operators: { 1: "MTS", 2: "MegaFon", 20: "T2/Tele2", 99: "Beeline" },
   },
   {
+    mcc: 250,
+    country: "Russia (Kaliningrad)",
+    bbox: [19.0, 54.0, 23.5, 55.5],
+    operators: { 1: "MTS", 2: "MegaFon", 20: "T2/Tele2", 99: "Beeline" },
+  },
+  {
     mcc: 255,
     country: "Ukraine",
     bbox: [22.0, 44.3, 40.3, 52.4],
@@ -247,8 +253,12 @@ export function registerCellTowerRoutes(app: Hono) {
       // Find which MCCs overlap the query bbox
       const mccs = getMccsForBbox(bbox);
       if (mccs.length === 0) {
-        sourceTracker.mark("opencellid", "unavailable", "No supported country for this bbox");
-        return c.json({ error: "No cell tower data for this region. Supported: Finland, Estonia, Sweden, Russia, Ukraine." }, 400);
+        sourceTracker.mark("opencellid", "partial", "No supported country for this bbox");
+        const empty: CellTowerAnalysis = {
+          towers: [], totalCount: 0, radioBreakdown: {}, avgRangeM: 0,
+          source: "opencellid (no coverage)", retrievedAt: new Date().toISOString(),
+        };
+        return c.json(empty);
       }
 
       // Load towers from all matching MCCs in parallel

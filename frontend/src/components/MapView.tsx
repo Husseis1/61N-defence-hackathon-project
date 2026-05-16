@@ -1,16 +1,14 @@
-import { useEffect, useMemo, useRef, useState, useCallback } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import maplibregl, { Map as MlMap } from "maplibre-gl";
 import { MapboxOverlay } from "@deck.gl/mapbox";
 import { GeoJsonLayer, IconLayer, ScatterplotLayer, PathLayer, PolygonLayer, TextLayer } from "@deck.gl/layers";
 import { HeatmapLayer } from "@deck.gl/aggregation-layers";
 // @ts-ignore — deck.gl extensions package
 import { PathStyleExtension } from "@deck.gl/extensions";
-import MapboxDraw from "@mapbox/mapbox-gl-draw";
-import "@mapbox/mapbox-gl-draw/dist/mapbox-gl-draw.css";
 import * as turf from "@turf/turf";
 import Supercluster from "supercluster";
 import ms from "milsymbol";
-import type { Feature, FeatureCollection, Polygon } from "geojson";
+import type { Feature, FeatureCollection } from "geojson";
 import type { AisTrackPoint, AisVessel, BBox, CellTower, ChokepointEdge, ChokepointNode, DigiroadBridge, DigiroadSegment, DigiroadTunnel, FlightState, MilitaryUnit, RailSegment, RailStation, McooCell, PopulatedPlace, SatellitePosition, RadioType } from "@ipb/shared";
 import { useStore, REGION_PRESETS, towerKey } from "../store";
 import { api } from "../api";
@@ -19,77 +17,10 @@ import { FINNISH_UNIT_TYPES, ECHELON_LABELS, AFFILIATION_EMOJI } from "../data/f
 
 const STYLE_URL = "https://tiles.openfreemap.org/styles/liberty";
 
-/**
- * MapLibre-compatible draw styles.
- * The mapbox-gl-draw v1.5 default theme uses `step`/`case` expressions in
- * `line-dasharray` which MapLibre's stricter validator rejects.  We replace
- * every dasharray with a plain static array.
- */
-const MAPLIBRE_DRAW_STYLES: object[] = [
-  { id: "gl-draw-polygon-fill-inactive", type: "fill",
-    filter: ["all", ["==", "active", "false"], ["==", "$type", "Polygon"], ["!=", "mode", "static"]],
-    paint: { "fill-color": "#3bb2d0", "fill-outline-color": "#3bb2d0", "fill-opacity": 0.1 } },
-  { id: "gl-draw-polygon-fill-active", type: "fill",
-    filter: ["all", ["==", "active", "true"], ["==", "$type", "Polygon"]],
-    paint: { "fill-color": "#fbb03b", "fill-outline-color": "#fbb03b", "fill-opacity": 0.1 } },
-  { id: "gl-draw-polygon-midpoint", type: "circle",
-    filter: ["all", ["==", "$type", "Point"], ["==", "meta", "midpoint"]],
-    paint: { "circle-radius": 3, "circle-color": "#fbb03b" } },
-  { id: "gl-draw-polygon-stroke-inactive", type: "line",
-    filter: ["all", ["==", "active", "false"], ["==", "$type", "Polygon"], ["!=", "mode", "static"]],
-    layout: { "line-cap": "round", "line-join": "round" },
-    paint: { "line-color": "#3bb2d0", "line-width": 2 } },
-  { id: "gl-draw-polygon-stroke-active", type: "line",
-    filter: ["all", ["==", "active", "true"], ["==", "$type", "Polygon"]],
-    layout: { "line-cap": "round", "line-join": "round" },
-    paint: { "line-color": "#fbb03b", "line-dasharray": [0.2, 2], "line-width": 2 } },
-  { id: "gl-draw-line-inactive", type: "line",
-    filter: ["all", ["==", "active", "false"], ["==", "$type", "LineString"], ["!=", "mode", "static"]],
-    layout: { "line-cap": "round", "line-join": "round" },
-    paint: { "line-color": "#3bb2d0", "line-width": 2 } },
-  { id: "gl-draw-line-active", type: "line",
-    filter: ["all", ["==", "active", "true"], ["==", "$type", "LineString"]],
-    layout: { "line-cap": "round", "line-join": "round" },
-    paint: { "line-color": "#fbb03b", "line-dasharray": [0.2, 2], "line-width": 2 } },
-  { id: "gl-draw-polygon-and-line-vertex-stroke-inactive", type: "circle",
-    filter: ["all", ["==", "meta", "vertex"], ["==", "$type", "Point"], ["!=", "mode", "static"]],
-    paint: { "circle-radius": 5, "circle-color": "#fff" } },
-  { id: "gl-draw-polygon-and-line-vertex-inactive", type: "circle",
-    filter: ["all", ["==", "meta", "vertex"], ["==", "$type", "Point"], ["!=", "mode", "static"]],
-    paint: { "circle-radius": 3, "circle-color": "#fbb03b" } },
-  { id: "gl-draw-point-point-stroke-inactive", type: "circle",
-    filter: ["all", ["==", "active", "false"], ["==", "$type", "Point"], ["==", "meta", "feature"], ["!=", "mode", "static"]],
-    paint: { "circle-radius": 5, "circle-opacity": 1, "circle-color": "#fff" } },
-  { id: "gl-draw-point-inactive", type: "circle",
-    filter: ["all", ["==", "active", "false"], ["==", "$type", "Point"], ["==", "meta", "feature"], ["!=", "mode", "static"]],
-    paint: { "circle-radius": 3, "circle-color": "#3bb2d0" } },
-  { id: "gl-draw-point-stroke-active", type: "circle",
-    filter: ["all", ["==", "$type", "Point"], ["==", "active", "true"], ["!=", "meta", "midpoint"]],
-    paint: { "circle-radius": 7, "circle-color": "#fff" } },
-  { id: "gl-draw-point-active", type: "circle",
-    filter: ["all", ["==", "$type", "Point"], ["!=", "meta", "midpoint"], ["==", "active", "true"]],
-    paint: { "circle-radius": 5, "circle-color": "#fbb03b" } },
-  { id: "gl-draw-polygon-fill-static", type: "fill",
-    filter: ["all", ["==", "mode", "static"], ["==", "$type", "Polygon"]],
-    paint: { "fill-color": "#404040", "fill-outline-color": "#404040", "fill-opacity": 0.1 } },
-  { id: "gl-draw-polygon-stroke-static", type: "line",
-    filter: ["all", ["==", "mode", "static"], ["==", "$type", "Polygon"]],
-    layout: { "line-cap": "round", "line-join": "round" },
-    paint: { "line-color": "#404040", "line-width": 2 } },
-  { id: "gl-draw-line-static", type: "line",
-    filter: ["all", ["==", "mode", "static"], ["==", "$type", "LineString"]],
-    layout: { "line-cap": "round", "line-join": "round" },
-    paint: { "line-color": "#404040", "line-width": 2 } },
-  { id: "gl-draw-point-static", type: "circle",
-    filter: ["all", ["==", "mode", "static"], ["==", "$type", "Point"]],
-    paint: { "circle-radius": 5, "circle-color": "#404040" } },
-];
-
 export function MapView() {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const mapRef = useRef<MlMap | null>(null);
   const overlayRef = useRef<MapboxOverlay | null>(null);
-  const drawRef = useRef<MapboxDraw | null>(null);
 
   const region = useStore((s) => s.region);
   const layers = useStore((s) => s.layers);
@@ -110,11 +41,6 @@ export function MapView() {
   const selectedTowerKeys = useStore((s) => s.selectedTowerKeys);
   const toggleTowerSelection = useStore((s) => s.toggleTowerSelection);
   const clearTowerSelection = useStore((s) => s.clearTowerSelection);
-  const analysisMode = useStore((s) => s.analysisMode);
-  const customAoPolygon = useStore((s) => s.customAoPolygon);
-  const setCustomAoPolygon = useStore((s) => s.setCustomAoPolygon);
-  const setActiveBbox = useStore((s) => s.setActiveBbox);
-  const setAnalysisMode = useStore((s) => s.setAnalysisMode);
   const viewshed = useStore((s) => s.viewshed);
   const setViewshed = useStore((s) => s.setViewshed);
   const viewshedLoading = useStore((s) => s.viewshedLoading);
@@ -126,7 +52,6 @@ export function MapView() {
   const [mcooZoomOk, setMcooZoomOk] = useState(true);
   const [clusterZoom, setClusterZoom] = useState(8);
   const [mapZoom, setMapZoom] = useState(REGION_PRESETS[region].zoom);
-  const [isDrawing, setIsDrawing] = useState(false);
 
   // Refs for debounced viewport-based MCOO refetch.
   const mcooTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -204,64 +129,6 @@ export function MapView() {
       },
     });
     map.addControl(overlay as unknown as maplibregl.IControl);
-
-    // ── Drawing tool ──────────────────────────────────────────────
-    const draw = new MapboxDraw({
-      displayControlsDefault: false,
-      controls: { polygon: true, trash: true },
-      // Required for MapLibre GL JS compatibility
-      mapboxgl: maplibregl as unknown,
-      // Override default styles — the v1.5 defaults use `step`/`case` expressions
-      // in line-dasharray which MapLibre rejects; these use static arrays instead.
-      styles: MAPLIBRE_DRAW_STYLES,
-    });
-    map.addControl(draw as unknown as maplibregl.IControl, "top-left");
-
-    // Add tooltip to draw control buttons for discoverability
-    requestAnimationFrame(() => {
-      const polyBtn = document.querySelector(".mapbox-gl-draw_polygon");
-      if (polyBtn) polyBtn.setAttribute("title", "Draw custom Area of Operations");
-      const trashBtn = document.querySelector(".mapbox-gl-draw_trash");
-      if (trashBtn) trashBtn.setAttribute("title", "Delete drawn polygon");
-    });
-
-    function handleDrawChange() {
-      const fc = draw.getAll();
-      if (fc.features.length > 0) {
-        const poly = fc.features[fc.features.length - 1] as Feature<Polygon>;
-        // Delete any older polygons, keep only the latest.
-        for (let i = 0; i < fc.features.length - 1; i++) {
-          const fid = fc.features[i].id;
-          if (fid != null) draw.delete(String(fid));
-        }
-        useStore.getState().setCustomAoPolygon(poly);
-        // AOI = AO + 10 km buffer (IPB doctrine: AOI always larger than AO)
-        const aoiPoly = turf.buffer(poly, 10, { units: "kilometers" });
-        const bbox = (aoiPoly ? turf.bbox(aoiPoly) : turf.bbox(poly)) as BBox;
-        useStore.getState().setActiveBbox(bbox);
-        useStore.getState().setAnalysisMode("custom");
-        useStore.getState().triggerAnalysis();
-      }
-    }
-
-    function handleDrawDelete() {
-      const fc = draw.getAll();
-      if (fc.features.length === 0) {
-        // Revert to current preset
-        const st = useStore.getState();
-        st.setCustomAoPolygon(null);
-        st.setActiveBbox(REGION_PRESETS[st.region].bbox);
-        st.setAnalysisMode("preset");
-      }
-    }
-
-    map.on("draw.create", handleDrawChange);
-    map.on("draw.update", handleDrawChange);
-    map.on("draw.delete", handleDrawDelete);
-    // Track draw mode so we can show a hint banner
-    map.on("draw.modechange", (e: { mode: string }) => {
-      setIsDrawing(e.mode === "draw_polygon");
-    });
 
     // Clear cell tower selection when clicking empty map area; also handles unit placement
     map.on("click", (e) => {
@@ -343,28 +210,23 @@ export function MapView() {
 
     mapRef.current = map;
     overlayRef.current = overlay;
-    drawRef.current = draw;
 
     return () => {
       if (mcooTimerRef.current) clearTimeout(mcooTimerRef.current);
       map.remove();
       mapRef.current = null;
       overlayRef.current = null;
-      drawRef.current = null;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // Fly to new region when the user changes presets; clear drawn polygon.
+  // Fly to new region when the preset changes.
   useEffect(() => {
     const map = mapRef.current;
     if (!map) return;
-    if (analysisMode === "preset") {
-      const preset = REGION_PRESETS[region];
-      map.flyTo({ center: preset.center, zoom: preset.zoom, essential: true });
-      drawRef.current?.deleteAll();
-    }
-  }, [region, analysisMode]);
+    const preset = REGION_PRESETS[region];
+    map.flyTo({ center: preset.center, zoom: preset.zoom, essential: true });
+  }, [region]);
 
   // ── Memoised per-dataset deck.gl layers ────────────────────────
   // Each layer group only rebuilds when its own data changes, so AIS
@@ -1178,27 +1040,6 @@ export function MapView() {
     ];
   }, [viewshed]);
 
-  // AOI buffer outline (dashed) around custom AO polygon.
-  const aoiLayer = useMemo(() => {
-    if (!customAoPolygon || analysisMode !== "custom") return [];
-    const buffered = turf.buffer(customAoPolygon, 10, { units: "kilometers" });
-    if (!buffered) return [];
-    return [
-      new GeoJsonLayer({
-        id: "aoi-buffer-outline",
-        data: buffered as any,
-        stroked: true,
-        filled: false,
-        getLineColor: [78, 161, 255, 160],
-        getLineWidth: 2,
-        lineWidthMinPixels: 1,
-        getDashArray: [8, 4],
-        extensions: [new PathStyleExtension({ dash: true })],
-        pickable: false,
-      }),
-    ];
-  }, [customAoPolygon, analysisMode]);
-
   // Military units layer — rendered on top of everything else.
   const unitLayers = useMemo(() => {
     if (!unitsVisible || units.length === 0) return [];
@@ -1230,22 +1071,16 @@ export function MapView() {
     const overlay = overlayRef.current;
     if (!overlay) return;
     overlay.setProps({
-      layers: [...aoiLayer, ...viewshedLayers, ...mcooLayer, ...popLayer, ...osmLayers, ...roadNetworkLayersMemo, ...celltowerLayers, ...aisLayer, ...flightLayers, ...satLayers, ...unitLayers],
+      layers: [...viewshedLayers, ...mcooLayer, ...popLayer, ...osmLayers, ...roadNetworkLayersMemo, ...celltowerLayers, ...aisLayer, ...flightLayers, ...satLayers, ...unitLayers],
     });
-  }, [aoiLayer, viewshedLayers, mcooLayer, popLayer, osmLayers, roadNetworkLayersMemo, celltowerLayers, aisLayer, flightLayers, satLayers, unitLayers]);
+  }, [viewshedLayers, mcooLayer, popLayer, osmLayers, roadNetworkLayersMemo, celltowerLayers, aisLayer, flightLayers, satLayers, unitLayers]);
 
   return (
     <div
       ref={containerRef}
       className={`map-container${unitPlacementPending ? " placement-mode" : ""}`}
       style={{ width: "100%", height: "100%", position: "relative" }}
-    >
-      {isDrawing && (
-        <div className="draw-hint-banner">
-          Click to place polygon vertices — double-click to finish
-        </div>
-      )}
-    </div>
+    />
   );
 }
 

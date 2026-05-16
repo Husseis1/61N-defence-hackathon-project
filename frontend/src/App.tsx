@@ -38,6 +38,9 @@ export function App() {
   const layerFlags = useStore((s) => s.layers);
   const layerFlagsRef = useRef(layerFlags);
   layerFlagsRef.current = layerFlags;
+  const osm = useStore((s) => s.osm);
+  const osmRef = useRef(osm);
+  osmRef.current = osm;
   const aisEnabled = layerFlags.ais;
   const flightsEnabled = layerFlags.flights;
   const setFlights = useStore((s) => s.setFlights);
@@ -138,6 +141,90 @@ export function App() {
     };
   }, [analysisVersion, activeBbox, setOsm, setWeather, setLight, setVessels, setSatellite, setPopulation, setMcoo, setDigiroad, setChokepoints, setCelltowers, setSources, setLoading, setError, clearError, clearAllErrors, setLayerLoading]);
 
+  // ── OSM layer on-demand fetch: when a layer is toggled on after analysis ──
+  useEffect(() => {
+    if (!activeBbox) return;
+    const current = osmRef.current;
+    const toFetch: Array<"landuse" | "waterways" | "infrastructure"> = [];
+    if (layerFlags.landuse && !current.landuse) toFetch.push("landuse");
+    if (layerFlags.waterways && !current.waterways) toFetch.push("waterways");
+    if (layerFlags.infrastructure && !current.infrastructure) toFetch.push("infrastructure");
+    if (toFetch.length === 0) return;
+
+    const controller = new AbortController();
+    const { signal } = controller;
+    for (const layer of toFetch) {
+      const key = `osm-${layer}`;
+      setLayerLoading(key, true);
+      clearError(key);
+      api.osm(layer, activeBbox, signal).then(
+        (fc) => { setOsm(layer, fc); setLayerLoading(key, false); },
+        (e) => { const msg = errMsg(e); if (msg) setError(key, msg); setLayerLoading(key, false); },
+      );
+    }
+    return () => controller.abort();
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [layerFlags.landuse, layerFlags.waterways, layerFlags.infrastructure, activeBbox]);
+
+  // ── Non-OSM layer on-demand fetch: when a layer is toggled on after analysis ──
+  useEffect(() => {
+    if (!activeBbox) return;
+    const st = useStore.getState();
+    const controller = new AbortController();
+    const { signal } = controller;
+    let any = false;
+
+    if (layerFlags.celltowers && !st.celltowers) {
+      any = true;
+      setLayerLoading("celltowers", true); clearError("celltowers");
+      api.celltowers(activeBbox, signal).then(
+        (ct) => { setCelltowers(ct); setLayerLoading("celltowers", false); },
+        (e) => { const msg = errMsg(e); if (msg) setError("celltowers", msg); setLayerLoading("celltowers", false); },
+      );
+    }
+    if (layerFlags.population && !st.population) {
+      any = true;
+      setLayerLoading("population", true); clearError("population");
+      api.population(activeBbox, signal).then(
+        (p) => { setPopulation(p); setLayerLoading("population", false); },
+        (e) => { const msg = errMsg(e); if (msg) setError("population", msg); setLayerLoading("population", false); },
+      );
+    }
+    if (layerFlags.satellites && !st.satellite) {
+      any = true;
+      setLayerLoading("satellite", true); clearError("satellite");
+      api.satellite(activeBbox, 3, signal).then(
+        (s) => { setSatellite(s); setLayerLoading("satellite", false); },
+        (e) => { const msg = errMsg(e); if (msg) setError("satellite", msg); setLayerLoading("satellite", false); },
+      );
+    }
+    if (layerFlags.mcoo && !st.mcoo) {
+      any = true;
+      setLayerLoading("mcoo", true); clearError("mcoo");
+      api.mcoo(activeBbox, undefined, signal).then(
+        (m) => { setMcoo(m); setLayerLoading("mcoo", false); },
+        (e) => { const msg = errMsg(e); if (msg) setError("mcoo", msg); setLayerLoading("mcoo", false); },
+      );
+    }
+    if (layerFlags.roadNetwork && !st.digiroad) {
+      any = true;
+      setLayerLoading("digiroad", true); clearError("digiroad");
+      api.digiroad(activeBbox, signal).then(
+        (d) => { setDigiroad(d); setLayerLoading("digiroad", false); },
+        (e) => { const msg = errMsg(e); if (msg) setError("digiroad", msg); setLayerLoading("digiroad", false); },
+      );
+      setLayerLoading("chokepoints", true); clearError("chokepoints");
+      api.chokepoints(activeBbox, signal).then(
+        (ch) => { setChokepoints(ch); setLayerLoading("chokepoints", false); },
+        (e) => { const msg = errMsg(e); if (msg) setError("chokepoints", msg); setLayerLoading("chokepoints", false); },
+      );
+    }
+
+    if (!any) return;
+    return () => controller.abort();
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [layerFlags.celltowers, layerFlags.population, layerFlags.satellites, layerFlags.mcoo, layerFlags.roadNetwork, activeBbox]);
+
   // ── AIS polling: only when layer is enabled ──────────────────
   const activeBboxRef = useRef(activeBbox);
   activeBboxRef.current = activeBbox;
@@ -207,18 +294,13 @@ function Header({ onOpenChat, mobileSidebar, onToggleMobileSidebar }: {
   const region = useStore((s) => s.region);
   const setRegion = useStore((s) => s.setRegion);
   const setActiveBbox = useStore((s) => s.setActiveBbox);
-  const setAnalysisMode = useStore((s) => s.setAnalysisMode);
-  const setCustomAoPolygon = useStore((s) => s.setCustomAoPolygon);
   const triggerAnalysis = useStore((s) => s.triggerAnalysis);
   const loading = useStore((s) => s.loading);
-  const analysisMode = useStore((s) => s.analysisMode);
 
   function selectPreset(id: TargetRegion) {
     const preset = REGION_PRESETS[id];
     setRegion(id);
-    setCustomAoPolygon(null);
     setActiveBbox(preset.bbox);
-    setAnalysisMode("preset");
     triggerAnalysis();
   }
 
@@ -235,17 +317,11 @@ function Header({ onOpenChat, mobileSidebar, onToggleMobileSidebar }: {
       <h1>IPB Automation</h1>
       <span className="subtitle">61N Defence Hackathon · open-source operational picture</span>
       {loading && <span className="subtitle" style={{ color: "var(--accent)" }}>loading…</span>}
-      {analysisMode === "custom" && (
-        <span className="subtitle" style={{ color: "var(--accent-2)" }}>Custom AO</span>
-      )}
       <select
         className="region-select"
-        value={analysisMode === "custom" ? "" : region}
-        onChange={(e) => {
-          if (e.target.value) selectPreset(e.target.value as TargetRegion);
-        }}
+        value={region}
+        onChange={(e) => selectPreset(e.target.value as TargetRegion)}
       >
-        {analysisMode === "custom" && <option value="">— Custom AO —</option>}
         {(() => {
           const flags: Record<string, string> = { Finland: "🇫🇮", Estonia: "🇪🇪", Sweden: "🇸🇪", Russia: "🇷🇺", Ukraine: "🇺🇦" };
           const byCountry = new Map<string, typeof REGION_PRESETS[TargetRegion][]>();

@@ -1,7 +1,6 @@
 import { useState } from "react";
 import { useStore, REGION_PRESETS } from "../store";
 import type { LayerId, UnitAffiliation, UnitEchelon } from "../store";
-import * as turf from "@turf/turf";
 import { MilSymbol } from "./MilSymbol";
 import {
   FINNISH_UNIT_TYPES,
@@ -55,13 +54,6 @@ export function LeftSidebar() {
   const mcoo = useStore((s) => s.mcoo);
   const digiroad = useStore((s) => s.digiroad);
   const chokepoints = useStore((s) => s.chokepoints);
-  const analysisMode = useStore((s) => s.analysisMode);
-  const setAnalysisMode = useStore((s) => s.setAnalysisMode);
-  const setActiveBbox = useStore((s) => s.setActiveBbox);
-  const setCustomAoPolygon = useStore((s) => s.setCustomAoPolygon);
-  const customAoPolygon = useStore((s) => s.customAoPolygon);
-  const triggerAnalysis = useStore((s) => s.triggerAnalysis);
-  const loading = useStore((s) => s.loading);
   const region = useStore((s) => s.region);
   const layerLoading = useStore((s) => s.layerLoading);
   const errors = useStore((s) => s.errors);
@@ -105,67 +97,19 @@ export function LeftSidebar() {
 
   const groups = Array.from(new Set(LAYERS.map((l) => l.group)));
 
-  // Compute custom AO area
-  const aoAreaKm2 = customAoPolygon ? Math.round(turf.area(customAoPolygon) / 1e6) : null;
-
   return (
     <aside className="sidebar left">
       {/* AO info + Analyze button */}
       <div className="panel">
         <h2>Area of Operations</h2>
-        {analysisMode === "preset" ? (
-          <div style={{ fontSize: 12 }}>
-            <div style={{ fontWeight: 600, marginBottom: 4 }}>
-              {REGION_PRESETS[region].name}
-            </div>
-            <div style={{ color: "var(--text-dim)", fontSize: 11 }}>
-              {REGION_PRESETS[region].description}
-            </div>
+        <div style={{ fontSize: 12 }}>
+          <div style={{ fontWeight: 600, marginBottom: 4 }}>
+            {REGION_PRESETS[region].name}
           </div>
-        ) : (
-          <div style={{ fontSize: 12 }}>
-            <div style={{ fontWeight: 600, marginBottom: 4, color: "var(--accent-2)" }}>
-              Custom AO
-            </div>
-            {aoAreaKm2 != null && (
-              <div style={{ color: "var(--text-dim)", fontSize: 11 }}>
-                Area: ~{aoAreaKm2.toLocaleString()} km²
-              </div>
-            )}
-            <div style={{ color: "#4ea1ff", fontSize: 10, marginTop: 2 }}>
-              AOI: +10 km buffer around AO (IPB doctrine)
-            </div>
+          <div style={{ color: "var(--text-dim)", fontSize: 11 }}>
+            {REGION_PRESETS[region].description}
           </div>
-        )}
-        {customAoPolygon && (
-          <button
-            className="analyze-btn"
-            disabled={loading}
-            onClick={() => triggerAnalysis()}
-          >
-            {loading ? "Analyzing…" : "⚡ Analyze AO"}
-          </button>
-        )}
-        {analysisMode === "custom" && (
-          <button
-            className="analyze-btn"
-            style={{ background: "transparent", border: "1px solid var(--border)", marginTop: 4, fontSize: 11 }}
-            onClick={() => {
-              setCustomAoPolygon(null);
-              const preset = REGION_PRESETS[region];
-              setActiveBbox(preset.bbox);
-              setAnalysisMode("preset");
-              triggerAnalysis();
-            }}
-          >
-            ↩ Reset to preset
-          </button>
-        )}
-        {!customAoPolygon && analysisMode === "preset" && (
-          <div style={{ fontSize: 10, color: "var(--text-dim)", marginTop: 6 }}>
-            Draw a polygon on the map to define a custom AO
-          </div>
-        )}
+        </div>
       </div>
       <div className="panel">
         <h2>Layers</h2>
