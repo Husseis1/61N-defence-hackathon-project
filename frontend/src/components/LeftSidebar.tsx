@@ -4,12 +4,8 @@ import type { LayerId } from "../store";
 import * as turf from "@turf/turf";
 
 const LAYERS: { id: LayerId; label: string; group: string }[] = [
-  { id: "roads", label: "Roads", group: "Infrastructure" },
-  { id: "bridges", label: "Bridges (chokepoints)", group: "Infrastructure" },
-  { id: "tunnels", label: "Tunnels (OSM highway)", group: "Infrastructure" },
   { id: "infrastructure", label: "Key facilities", group: "Infrastructure" },
-  { id: "digiroad", label: "Digiroad (FI roads)", group: "Infrastructure" },
-  { id: "chokepoints", label: "Chokepoints (centrality)", group: "Infrastructure" },
+  { id: "roadNetwork", label: "Road network analysis", group: "Infrastructure" },
   { id: "celltowers", label: "Cell towers", group: "Telecom" },
   { id: "landuse", label: "Land use / cover", group: "Terrain" },
   { id: "buildings", label: "Basemap buildings (3D)", group: "Terrain" },
@@ -29,8 +25,8 @@ export function LeftSidebar() {
   const toggleMaritimeLayer = useStore((s) => s.toggleMaritimeLayer);
   const facilityLayers = useStore((s) => s.facilityLayers);
   const toggleFacilityLayer = useStore((s) => s.toggleFacilityLayer);
-  const mapSources = useStore((s) => s.mapSources);
-  const toggleMapSource = useStore((s) => s.toggleMapSource);
+  const roadNetworkLayers = useStore((s) => s.roadNetworkLayers);
+  const toggleRoadNetworkLayer = useStore((s) => s.toggleRoadNetworkLayer);
   const osm = useStore((s) => s.osm);
   const vessels = useStore((s) => s.vessels);
   const satellite = useStore((s) => s.satellite);
@@ -48,6 +44,7 @@ export function LeftSidebar() {
   const [facilityOpen, setFacilityOpen] = useState(false);
   const [maritimeOpen, setMaritimeOpen] = useState(false);
   const [satelliteOpen, setSatelliteOpen] = useState(false);
+  const [roadNetOpen, setRoadNetOpen] = useState(false);
 
   const groups = Array.from(new Set(LAYERS.map((l) => l.group)));
 
@@ -140,25 +137,24 @@ export function LeftSidebar() {
                     </button>
                     {facilityOpen && (
                       <div className="accordion-body">
-                        {([
-                          ["hospitals", "🏥 Hospitals & clinics"],
-                          ["fuel", "⛽ Fuel stations"],
-                          ["police", "🚔 Police stations"],
-                          ["fire", "🚒 Fire stations"],
-                          ["airports", "✈️ Airports"],
-                          ["comms", "📡 Comms towers"],
-                          ["power", "⚡ Power & electricity"],
-                        ] as const).map(([key, label]) => (
-                          <label key={key} className="layer-toggle sublayer-toggle">
-                            <input
-                              type="checkbox"
-                              checked={facilityLayers[key]}
-                              onChange={() => toggleFacilityLayer(key)}
+                        <div className="sublayer-chips">
+                          {([
+                            ["hospitals", "🏥 Hospitals"],
+                            ["fuel", "⛽ Fuel"],
+                            ["police", "🚔 Police"],
+                            ["fire", "🚒 Fire"],
+                            ["airports", "✈️ Airports"],
+                            ["comms", "📡 Comms"],
+                            ["power", "⚡ Power"],
+                          ] as const).map(([key, label]) => (
+                            <button
+                              key={key}
+                              className={`sublayer-chip ${facilityLayers[key] ? "active" : ""}`}
+                              onClick={() => toggleFacilityLayer(key)}
                               disabled={!layers.infrastructure}
-                            />
-                            <span>{label}</span>
-                          </label>
-                        ))}
+                            >{label}</button>
+                          ))}
+                        </div>
                       </div>
                     )}
                   </div>
@@ -175,24 +171,18 @@ export function LeftSidebar() {
                     </button>
                     {satelliteOpen && (
                       <div className="accordion-body">
-                        <label className="layer-toggle sublayer-toggle">
-                          <input
-                            type="checkbox"
-                            checked={satelliteLayers.path}
-                            onChange={() => toggleSatelliteLayer("path")}
+                        <div className="sublayer-chips">
+                          <button
+                            className={`sublayer-chip ${satelliteLayers.path ? "active" : ""}`}
+                            onClick={() => toggleSatelliteLayer("path")}
                             disabled={!layers.satellites}
-                          />
-                          <span>🛤️ Orbital path</span>
-                        </label>
-                        <label className="layer-toggle sublayer-toggle">
-                          <input
-                            type="checkbox"
-                            checked={satelliteLayers.trajectory}
-                            onChange={() => toggleSatelliteLayer("trajectory")}
+                          >🛤️ Orbital path</button>
+                          <button
+                            className={`sublayer-chip ${satelliteLayers.trajectory ? "active" : ""}`}
+                            onClick={() => toggleSatelliteLayer("trajectory")}
                             disabled={!layers.satellites}
-                          />
-                          <span>📐 Projected trajectory</span>
-                        </label>
+                          >📐 Trajectory</button>
+                        </div>
                       </div>
                     )}
                   </div>
@@ -209,24 +199,51 @@ export function LeftSidebar() {
                     </button>
                     {maritimeOpen && (
                       <div className="accordion-body">
-                        <label className="layer-toggle sublayer-toggle">
-                          <input
-                            type="checkbox"
-                            checked={maritimeLayers.path}
-                            onChange={() => toggleMaritimeLayer("path")}
+                        <div className="sublayer-chips">
+                          <button
+                            className={`sublayer-chip ${maritimeLayers.path ? "active" : ""}`}
+                            onClick={() => toggleMaritimeLayer("path")}
                             disabled={!layers.ais}
-                          />
-                          <span>🚢 Vessel path</span>
-                        </label>
-                        <label className="layer-toggle sublayer-toggle">
-                          <input
-                            type="checkbox"
-                            checked={maritimeLayers.trajectory}
-                            onChange={() => toggleMaritimeLayer("trajectory")}
+                          >🚢 Vessel path</button>
+                          <button
+                            className={`sublayer-chip ${maritimeLayers.trajectory ? "active" : ""}`}
+                            onClick={() => toggleMaritimeLayer("trajectory")}
                             disabled={!layers.ais}
-                          />
-                          <span>📐 Projected trajectory</span>
-                        </label>
+                          >📐 Trajectory</button>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                )}
+                {l.id === "roadNetwork" && (
+                  <div className="accordion">
+                    <button
+                      className="accordion-header"
+                      onClick={() => setRoadNetOpen((o) => !o)}
+                      disabled={!layers.roadNetwork}
+                    >
+                      <span className={`accordion-arrow ${roadNetOpen ? "open" : ""}`}>&#9656;</span>
+                      <span>Sub-layers</span>
+                    </button>
+                    {roadNetOpen && (
+                      <div className="accordion-body">
+                        <div className="sublayer-chips">
+                          {([
+                            ["roads", "🛣️ Roads"],
+                            ["bridges", "🌉 Bridges"],
+                            ["tunnels", "🚇 Tunnels"],
+                            ["railways", "🛤️ Railways"],
+                            ["intersections", "🔀 Intersections"],
+                            ["criticalEdges", "⚠️ Critical edges"],
+                          ] as const).map(([key, label]) => (
+                            <button
+                              key={key}
+                              className={`sublayer-chip ${roadNetworkLayers[key] ? "active" : ""}`}
+                              onClick={() => toggleRoadNetworkLayer(key)}
+                              disabled={!layers.roadNetwork}
+                            >{label}</button>
+                          ))}
+                        </div>
                       </div>
                     )}
                   </div>
@@ -236,78 +253,10 @@ export function LeftSidebar() {
           </div>
         ))}
       </div>
-      <div className="panel">
-        <h2>Map Data Sources</h2>
-        <div className="source-toggle-group">
-          <span>Roads</span>
-          <label className="layer-toggle sublayer-toggle">
-            <input
-              type="checkbox"
-              checked={mapSources.osmRoads}
-              onChange={() => toggleMapSource("osmRoads")}
-              disabled={!layers.roads}
-            />
-            <span>OpenStreetMap</span>
-          </label>
-          <label className="layer-toggle sublayer-toggle">
-            <input
-              type="checkbox"
-              checked={mapSources.analysisRoads}
-              onChange={() => toggleMapSource("analysisRoads")}
-              disabled={!layers.digiroad}
-            />
-            <span>Road analysis ({digiroad?.source ?? "MML / OSM fallback"})</span>
-          </label>
-        </div>
-        <div className="source-toggle-group">
-          <span>Bridges</span>
-          <label className="layer-toggle sublayer-toggle">
-            <input
-              type="checkbox"
-              checked={mapSources.osmBridges}
-              onChange={() => toggleMapSource("osmBridges")}
-              disabled={!layers.bridges}
-            />
-            <span>OpenStreetMap geometry</span>
-          </label>
-          <label className="layer-toggle sublayer-toggle">
-            <input
-              type="checkbox"
-              checked={mapSources.analysisBridges}
-              onChange={() => toggleMapSource("analysisBridges")}
-              disabled={!layers.digiroad}
-            />
-            <span>Bridge details ({digiroad?.source ?? "OSM bridge tags"})</span>
-          </label>
-        </div>
-        <div className="source-toggle-group">
-          <span>Tunnels</span>
-          <label className="layer-toggle sublayer-toggle">
-            <input
-              type="checkbox"
-              checked={mapSources.osmTunnels}
-              onChange={() => toggleMapSource("osmTunnels")}
-              disabled={!layers.tunnels}
-            />
-            <span>OpenStreetMap geometry</span>
-          </label>
-        </div>
-      </div>
+
 
       <div className="panel">
         <h2>Dashboard</h2>
-        <div className="stat">
-          <span className="label">Roads loaded</span>
-          <span className="value">{osm.roads?.meta.elementCount ?? "—"}</span>
-        </div>
-        <div className="stat">
-          <span className="label">Bridges</span>
-          <span className="value">{osm.bridges?.meta.elementCount ?? "—"}</span>
-        </div>
-        <div className="stat">
-          <span className="label">Tunnels</span>
-          <span className="value">{osm.tunnels?.meta.elementCount ?? "—"}</span>
-        </div>
         <div className="stat">
           <span className="label">Key facilities</span>
           <span className="value">{osm.infrastructure?.meta.elementCount ?? "—"}</span>
@@ -331,7 +280,7 @@ export function LeftSidebar() {
         {digiroad && digiroad.segments.length > 0 && (
           <>
             <div className="stat">
-              <span className="label">Digiroad segments</span>
+              <span className="label">Road segments</span>
               <span className="value">{digiroad.segments.length.toLocaleString()}</span>
             </div>
             <div className="stat">
@@ -339,14 +288,32 @@ export function LeftSidebar() {
               <span className="value">{digiroad.totalRoadKm} km</span>
             </div>
             <div className="stat">
-              <span className="label">Digiroad bridges</span>
+              <span className="label">Bridges</span>
               <span className="value">{digiroad.bridges.length}</span>
             </div>
+            {digiroad.tunnels?.length > 0 && (
+              <div className="stat">
+                <span className="label">Tunnels</span>
+                <span className="value">{digiroad.tunnels.length}</span>
+              </div>
+            )}
+            {digiroad.railSegments?.length > 0 && (
+              <div className="stat">
+                <span className="label">Rail segments</span>
+                <span className="value">{digiroad.railSegments.length}</span>
+              </div>
+            )}
+            {digiroad.railStations?.length > 0 && (
+              <div className="stat">
+                <span className="label">Rail stations</span>
+                <span className="value">{digiroad.railStations.length}</span>
+              </div>
+            )}
           </>
         )}
         {chokepoints && chokepoints.nodes.length > 0 && (
           <div className="stat">
-            <span className="label">Chokepoints detected</span>
+            <span className="label">Critical intersections</span>
             <span className="value">{chokepoints.nodes.length}</span>
           </div>
         )}

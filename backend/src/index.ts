@@ -6,6 +6,26 @@ const __dirname = dirname(fileURLToPath(import.meta.url));
 loadDotenv({ path: resolve(__dirname, "../../.env") });
 loadDotenv({ path: resolve(__dirname, "../.env"), override: false });
 
+// ── Proxy: make Node.js fetch() respect HTTP_PROXY / NO_PROXY ──
+import { EnvHttpProxyAgent, setGlobalDispatcher } from "undici";
+// Propagate http_proxy → HTTPS_PROXY if not set (common in corporate envs)
+const proxyUrl = process.env.HTTPS_PROXY || process.env.https_proxy || process.env.HTTP_PROXY || process.env.http_proxy;
+if (proxyUrl) {
+  process.env.HTTP_PROXY = proxyUrl;
+  process.env.HTTPS_PROXY = proxyUrl;
+}
+// Ensure localhost is never proxied
+if (!process.env.NO_PROXY && !process.env.no_proxy) {
+  process.env.NO_PROXY = "localhost,127.0.0.1,::1";
+} else {
+  const existing = process.env.NO_PROXY ?? process.env.no_proxy ?? "";
+  if (!existing.includes("localhost")) {
+    process.env.NO_PROXY = `${existing},localhost,127.0.0.1,::1`;
+  }
+}
+setGlobalDispatcher(new EnvHttpProxyAgent());
+if (proxyUrl) console.log(`[proxy] Using ${proxyUrl} for outbound requests`);
+
 import { serve } from "@hono/node-server";
 import { Hono } from "hono";
 import { cors } from "hono/cors";

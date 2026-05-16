@@ -1,6 +1,9 @@
 import type { Hono } from "hono";
 import type { BBox, CellTower, CellTowerAnalysis, RadioType } from "@ipb/shared";
 import { gunzipSync } from "node:zlib";
+import { readFileSync, writeFileSync, statSync, mkdirSync } from "node:fs";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { sourceTracker } from "../lib/sourceTracker.js";
 import { parseBbox } from "../lib/bbox.js";
 import { cache, TTL, TtlCache } from "../lib/cache.js";
@@ -60,40 +63,78 @@ function bboxInsideFinland(bbox: BBox): boolean {
   );
 }
 
+// Cache dir: backend/.cache (resolve relative to this source file)
+const __dirname = fileURLToPath(new URL(".", import.meta.url));
+const CACHE_DIR = join(__dirname, "..", "..", ".cache");
+const CACHE_FILE = join(CACHE_DIR, "opencellid_244.csv.gz");
+const MAX_AGE_MS = 30 * 24 * 60 * 60 * 1000; // 30 days
+console.log(`[celltowers] Cache path: ${CACHE_FILE}`);
+
+/** Check if the cached file exists and is fresh (< 30 days old). */
+function cachedFileIsFresh(): boolean {
+  try {
+    const st = statSync(CACHE_FILE);
+    return Date.now() - st.mtimeMs < MAX_AGE_MS;
+  } catch {
+    return false;
+  }
+}
+
 /**
- * Download the full MCC 244 (Finland) dataset from OpenCellID bulk downloads.
- * Returns a gzipped CSV; we decompress and parse it once, then keep in memory.
+ * Load the full MCC 244 (Finland) dataset.
+ * Uses a local .cache file to avoid re-downloading on every server restart.
+ * Re-downloads if the file is missing or older than 30 days.
  */
 async function loadFinlandTowers(): Promise<CellTower[]> {
   if (finlandTowers) return finlandTowers;
   if (finlandFetchPromise) return finlandFetchPromise;
 
   finlandFetchPromise = (async () => {
-    const key = getOpenCellKey();
-    if (!key) throw new Error("API_KEY_OPENCELL not configured");
+    let compressed: Buffer;
 
-    console.log("[celltowers] Downloading Finland bulk dataset (MCC 244) …");
-    const url = `https://opencellid.org/ocid/downloads?token=${encodeURIComponent(key)}&type=mcc&file=244.csv.gz`;
-    const res = await fetch(url, {
-      headers: { "User-Agent": "ipb-automation/0.1 (61N hackathon)" },
-      signal: AbortSignal.timeout(120_000),
-    });
+    if (cachedFileIsFresh()) {
+      console.log("[celltowers] Loading Finland towers from cached file …");
+      compressed = readFileSync(CACHE_FILE);
+    } else {
+      const key = getOpenCellKey();
+      if (!key) throw new Error("API_KEY_OPENCELL not configured");
 
-    if (!res.ok) {
-      throw new Error(`Bulk download failed: HTTP ${res.status} ${res.statusText}`);
+      console.log("[celltowers] Downloading Finland bulk dataset (MCC 244) …");
+      const url = `https://opencellid.org/ocid/downloads?token=${encodeURIComponent(key)}&type=mcc&file=244.csv.gz`;
+      const res = await fetch(url, {
+        headers: { "User-Agent": "ipb-automation/0.1 (61N hackathon)" },
+        signal: AbortSignal.timeout(120_000),
+      });
+
+      if (!res.ok) {
+        throw new Error(`Bulk download failed: HTTP ${res.status} ${res.statusText}`);
+      }
+
+      const ct = res.headers.get("content-type") ?? "";
+      compressed = Buffer.from(await res.arrayBuffer());
+
+      const isGzip = compressed.length >= 2 && compressed[0] === 0x1f && compressed[1] === 0x8b;
+      if (!isGzip) {
+        const body = compressed.toString("utf-8").slice(0, 500);
+        throw new Error(`OpenCellID returned non-gzip response (content-type: ${ct}, length: ${compressed.length}): ${body}`);
+      }
+
+      // Persist to disk for future runs
+      try {
+        mkdirSync(CACHE_DIR, { recursive: true });
+        writeFileSync(CACHE_FILE, compressed);
+        console.log(`[celltowers] Cached download to ${CACHE_FILE}`);
+      } catch (err) {
+        console.warn("[celltowers] Failed to write cache file:", err instanceof Error ? err.message : err);
+      }
     }
 
-    const ct = res.headers.get("content-type") ?? "";
-    const compressed = Buffer.from(await res.arrayBuffer());
-
-    // OpenCellID returns 200 with text/html or text/plain for auth errors.
-    // Detect that before gunzip to avoid a confusing "incorrect header check".
-    if (ct.includes("text/html") || ct.includes("text/plain")) {
-      const body = compressed.toString("utf-8").slice(0, 500);
-      throw new Error(`OpenCellID returned non-gzip response (${ct}): ${body}`);
+    let csv: string;
+    try {
+      csv = gunzipSync(compressed).toString("utf-8");
+    } catch (err) {
+      throw new Error(`Failed to decompress OpenCellID data (length: ${compressed.length}): ${err instanceof Error ? err.message : String(err)}`);
     }
-
-    const csv = gunzipSync(compressed).toString("utf-8");
 
     // CSV columns: radio,mcc,net,area,cell,unit,lon,lat,range,samples,changeable,created,updated,averageSignal
     const lines = csv.split("\n");
