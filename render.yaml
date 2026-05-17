@@ -22,3 +22,5 @@ services:
         sync: false
       - key: API_KEY_OPENCELL
         sync: false
+      # Flights (OpenSky) and viewshed (Open-Meteo) work without keys.
+      # Scenario playback reuses CONFIDENTIALMIND_* above.

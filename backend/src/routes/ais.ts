@@ -4,6 +4,86 @@ import type { AisTrackPoint, AisVessel, BBox } from "@ipb/shared";
 import { sourceTracker } from "../lib/sourceTracker.js";
 import { parseBbox } from "../lib/bbox.js";
 
+// ── Digitraffic Marine fallback (Baltic Sea, no API key required) ──────────
+const DIGITRAFFIC_LOCATIONS = "https://meri.digitraffic.fi/api/v1/locations/latest";
+const DIGITRAFFIC_METADATA = "https://meri.digitraffic.fi/api/v1/metadata/vessels";
+// Approximate bounding box for Digitraffic AIS coverage (Baltic Sea + Finnish waters)
+const DIGITRAFFIC_COVERAGE: BBox = [9.0, 53.5, 30.5, 65.8];
+
+function overlapsDigitrafficCoverage(bbox: BBox): boolean {
+  return bbox[0] <= DIGITRAFFIC_COVERAGE[2] && bbox[2] >= DIGITRAFFIC_COVERAGE[0] &&
+    bbox[1] <= DIGITRAFFIC_COVERAGE[3] && bbox[3] >= DIGITRAFFIC_COVERAGE[1];
+}
+
+type DigitraficMeta = { name?: string; shipType?: number; destination?: string };
+let metaCache: Map<number, DigitraficMeta> | null = null;
+let metaCacheTime = 0;
+const META_TTL_MS = 10 * 60 * 1000;
+
+async function loadDigitrafficMeta(): Promise<Map<number, DigitraficMeta>> {
+  if (metaCache && Date.now() - metaCacheTime < META_TTL_MS) return metaCache;
+  try {
+    const res = await fetch(DIGITRAFFIC_METADATA, { signal: AbortSignal.timeout(15_000) });
+    if (!res.ok) throw new Error(`Digitraffic metadata HTTP ${res.status}`);
+    const data = (await res.json()) as { mmsi: number; name?: string; shipType?: number; destination?: string }[];
+    const map = new Map<number, DigitraficMeta>();
+    for (const v of data) {
+      map.set(v.mmsi, {
+        name: v.name?.trim() || undefined,
+        shipType: v.shipType,
+        destination: v.destination?.trim() || undefined,
+      });
+    }
+    metaCache = map;
+    metaCacheTime = Date.now();
+    return map;
+  } catch {
+    return metaCache ?? new Map();
+  }
+}
+
+async function fetchDigitrafficVessels(store: AisStore): Promise<void> {
+  const res = await fetch(DIGITRAFFIC_LOCATIONS, { signal: AbortSignal.timeout(20_000) });
+  if (!res.ok) throw new Error(`Digitraffic locations HTTP ${res.status}`);
+  const data = (await res.json()) as {
+    type: string;
+    features: {
+      mmsi?: number;
+      properties: { mmsi?: number; sog?: number; cog?: number; heading?: number; navStat?: number };
+      geometry: { type: string; coordinates: [number, number] };
+    }[];
+  };
+  const meta = await loadDigitrafficMeta();
+  const now = new Date().toISOString();
+  let count = 0;
+  for (const f of data.features ?? []) {
+    const mmsi = f.mmsi ?? f.properties?.mmsi;
+    if (!mmsi) continue;
+    const coords = f.geometry?.coordinates;
+    if (!coords || !Number.isFinite(coords[0]) || !Number.isFinite(coords[1])) continue;
+    const [lon, lat] = coords;
+    const m = meta.get(mmsi);
+    store.upsert({
+      mmsi,
+      shipName: m?.name,
+      shipType: m?.shipType,
+      destination: m?.destination,
+      position: {
+        type: "Feature",
+        properties: {},
+        geometry: { type: "Point", coordinates: [lon, lat] },
+      },
+      speedKnots: f.properties?.sog,
+      courseDeg: f.properties?.cog,
+      headingDeg: f.properties?.heading !== 511 ? f.properties?.heading : undefined,
+      navStatus: f.properties?.navStat,
+      timestamp: now,
+    });
+    count++;
+  }
+  sourceTracker.mark("digitraffic-marine", "available", `${count} vessels (Baltic Sea)`);
+}
+
 /**
  * AISStream WebSocket proxy.
  *
@@ -94,6 +174,7 @@ function cleanAisText(value: string | undefined): string | undefined {
   return cleaned || undefined;
 }
 
+// ── Per-bbox AISStream connection with Digitraffic Marine fallback ──────────
 const AIS_RETRY_MAX_MS = 30_000;
 const AIS_RATE_LIMIT_COOLDOWN_MS = 5 * 60_000;
 let socket: WebSocket | null = null;
@@ -142,8 +223,17 @@ function scheduleReconnect() {
 function connectAisStream() {
   const apiKey = process.env.API_KEY_MARITIME;
   if (!apiKey) {
-    console.warn("[ais] API_KEY_MARITIME not set; AIS stream disabled");
+    // No AISStream key — start Digitraffic Marine fallback (Baltic Sea coverage)
+    console.warn("[ais] API_KEY_MARITIME not set; falling back to Digitraffic Marine (Baltic coverage only)");
     sourceTracker.mark("aisstream", "unavailable", "API_KEY_MARITIME missing in env");
+    const poll = () => {
+      fetchDigitrafficVessels(store).catch((err) => {
+        sourceTracker.mark("digitraffic-marine", "unavailable", err instanceof Error ? err.message : String(err));
+        console.warn("[ais] Digitraffic fallback failed:", err instanceof Error ? err.message : err);
+      });
+    };
+    poll();
+    setInterval(poll, 2 * 60 * 1000);
     return;
   }
   if (!requestedBbox || connecting || socket || Date.now() < cooldownUntil) return;
@@ -220,7 +310,7 @@ function connectAisStream() {
     if (response.statusCode === 429) {
       cooldownUntil = Date.now() + AIS_RATE_LIMIT_COOLDOWN_MS;
       sourceTracker.mark("aisstream", "unavailable", "rate limited by AISStream");
-      console.warn("[ais] AISStream rate limited this key; cooling down for 300000ms");
+      console.warn(`[ais] AISStream rate limited; cooling down for ${AIS_RATE_LIMIT_COOLDOWN_MS}ms`);
     } else {
       sourceTracker.mark("aisstream", "partial", `AISStream HTTP ${response.statusCode}`);
     }
@@ -257,15 +347,24 @@ function ensureAisStream(bbox?: BBox) {
 }
 
 export function registerAisRoutes(app: Hono) {
+  // Start immediately: either AISStream (if key present) or Digitraffic fallback
+  connectAisStream();
+
   app.get("/api/ais/vessels", (c) => {
     const bbox = parseBbox(c.req.query("bbox")) ?? undefined;
     ensureAisStream(bbox);
     const vessels = store.list(bbox);
+    const hasAisStream = !!process.env.API_KEY_MARITIME;
+    let warning: string | undefined;
+    if (!hasAisStream && bbox && !overlapsDigitrafficCoverage(bbox)) {
+      warning = "AIS coverage limited outside Baltic Sea — no additional sources available for this region.";
+    }
     return c.json({
       vessels,
       bbox,
       totalCached: store.size(),
       retrievedAt: new Date().toISOString(),
+      warning,
     });
   });
 }

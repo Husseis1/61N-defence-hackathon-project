@@ -242,9 +242,14 @@ function parseStatFiResponse(
   return result;
 }
 
-/** Check if a bbox center falls within Finland's bounds. */
+/** Check if a bbox center falls within Finland's actual territory.
+ * Previous bounds (59–71, 19–32) were too broad and misclassified
+ * Estonia (Tallinn 59.4°N), Stockholm (59.3°N), and St. Petersburg (59.9°N, 30.3°E)
+ * as Finland. Tightened to Finland's true mainland extent. */
 export function isFinlandBbox(bbox: BBox): boolean {
   const centerLat = (bbox[1] + bbox[3]) / 2;
   const centerLon = (bbox[0] + bbox[2]) / 2;
-  return centerLat >= 59 && centerLat <= 71 && centerLon >= 19 && centerLon <= 32;
+  // Finland mainland: lat ~60.0 (Hanko) – 70.1 (Utsjoki), lon ~20.5 (Åland east) – 31.6 (Ilomantsi)
+  // Åland is at ~60.1°N, 19.9°E but we keep it in with lon ≥ 19.5
+  return centerLat >= 60.0 && centerLat <= 70.1 && centerLon >= 19.5 && centerLon <= 31.7;
 }

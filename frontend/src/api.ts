@@ -4,6 +4,7 @@ import type {
   ChokepointAnalysis,
   DataSourceStatus,
   DigiroadAnalysis,
+  FlightsResponse,
   LightTableEntry,
   McooAnalysis,
   OsmFeatureCollection,
@@ -20,10 +21,29 @@ import type {
   ScenarioPlayback,
 } from "@ipb/shared";
 
-const BASE = (import.meta.env.VITE_API_BASE_URL ?? "").replace(/\/$/, "");
+const BASE = ""; // proxied via Vite dev server / same-origin in prod
 
-async function getJson<T>(path: string): Promise<T> {
-  const res = await fetch(`${BASE}${path}`);
+export interface ViewshedCell {
+  lat: number;
+  lon: number;
+  elevation: number;
+  visible: boolean;
+}
+
+export interface ViewshedAnalysis {
+  observer: { lat: number; lon: number; elevation: number; height: number };
+  cells: ViewshedCell[];
+  visibleCount: number;
+  totalCount: number;
+  visiblePct: number;
+  maxRange: number;
+  gridResolution: number;
+  source: string;
+  retrievedAt: string;
+}
+
+async function getJson<T>(path: string, signal?: AbortSignal): Promise<T> {
+  const res = await fetch(`${BASE}${path}`, signal ? { signal } : undefined);
   if (!res.ok) throw new Error(`${path} -> HTTP ${res.status}`);
   return (await res.json()) as T;
 }
@@ -31,28 +51,32 @@ async function getJson<T>(path: string): Promise<T> {
 const bboxQ = (b: BBox) => `bbox=${b.join(",")}`;
 
 export const api = {
-  status: () => getJson<{ sources: DataSourceStatus[] }>("/api/status"),
-  osm: (layer: "roads" | "bridges" | "tunnels" | "infrastructure" | "landuse", bbox: BBox) =>
-    getJson<OsmFeatureCollection>(`/api/osm/${layer}?${bboxQ(bbox)}`),
-  weather: (bbox: BBox) => getJson<WeatherAnalysis>(`/api/weather?${bboxQ(bbox)}`),
-  light: (bbox: BBox, days = 5) =>
-    getJson<{ table: LightTableEntry[] }>(`/api/light?${bboxQ(bbox)}&days=${days}`),
-  ais: (bbox: BBox) =>
-    getJson<{ vessels: AisVessel[]; totalCached: number }>(`/api/ais/vessels?${bboxQ(bbox)}`),
-  satellite: (bbox: BBox, days = 3) =>
-    getJson<SatelliteAnalysis>(`/api/satellite/passes?${bboxQ(bbox)}&days=${days}&minEl=10`),
-  population: (bbox: BBox) =>
-    getJson<PopulationAnalysis>(`/api/population?${bboxQ(bbox)}`),
-  mcoo: (bbox: BBox, resolution?: number) =>
+  status: (signal?: AbortSignal) => getJson<{ sources: DataSourceStatus[] }>("/api/status", signal),
+  osm: (layer: "roads" | "bridges" | "tunnels" | "infrastructure" | "landuse" | "waterways", bbox: BBox, signal?: AbortSignal) =>
+    getJson<OsmFeatureCollection>(`/api/osm/${layer}?${bboxQ(bbox)}`, signal),
+  weather: (bbox: BBox, signal?: AbortSignal) => getJson<WeatherAnalysis>(`/api/weather?${bboxQ(bbox)}`, signal),
+  light: (bbox: BBox, days = 5, signal?: AbortSignal) =>
+    getJson<{ table: LightTableEntry[] }>(`/api/light?${bboxQ(bbox)}&days=${days}`, signal),
+  ais: (bbox: BBox, signal?: AbortSignal) =>
+    getJson<{ vessels: AisVessel[]; totalCached: number }>(`/api/ais/vessels?${bboxQ(bbox)}`, signal),
+  satellite: (bbox: BBox, days = 3, signal?: AbortSignal) =>
+    getJson<SatelliteAnalysis>(`/api/satellite/passes?${bboxQ(bbox)}&days=${days}&minEl=10`, signal),
+  population: (bbox: BBox, signal?: AbortSignal) =>
+    getJson<PopulationAnalysis>(`/api/population?${bboxQ(bbox)}`, signal),
+  mcoo: (bbox: BBox, resolution?: number, signal?: AbortSignal) =>
     getJson<McooAnalysis>(
-      `/api/mcoo?${bboxQ(bbox)}${resolution ? `&resolution=${resolution}` : ""}`
+      `/api/mcoo?${bboxQ(bbox)}${resolution ? `&resolution=${resolution}` : ""}`, signal
     ),
-  digiroad: (bbox: BBox) =>
-    getJson<DigiroadAnalysis>(`/api/digiroad?${bboxQ(bbox)}`),
-  chokepoints: (bbox: BBox) =>
-    getJson<ChokepointAnalysis>(`/api/chokepoints?${bboxQ(bbox)}`),
-  celltowers: (bbox: BBox) =>
-    getJson<CellTowerAnalysis>(`/api/celltowers?${bboxQ(bbox)}`),
+  digiroad: (bbox: BBox, signal?: AbortSignal) =>
+    getJson<DigiroadAnalysis>(`/api/digiroad?${bboxQ(bbox)}`, signal),
+  chokepoints: (bbox: BBox, signal?: AbortSignal) =>
+    getJson<ChokepointAnalysis>(`/api/chokepoints?${bboxQ(bbox)}`, signal),
+  celltowers: (bbox: BBox, signal?: AbortSignal) =>
+    getJson<CellTowerAnalysis>(`/api/celltowers?${bboxQ(bbox)}`, signal),
+  flights: (bbox: BBox, signal?: AbortSignal) =>
+    getJson<FlightsResponse>(`/api/flights?${bboxQ(bbox)}`, signal),
+  viewshed: (lat: number, lon: number, radius = 5000, height = 2, signal?: AbortSignal) =>
+    getJson<ViewshedAnalysis>(`/api/viewshed?lat=${lat}&lon=${lon}&radius=${radius}&height=${height}`, signal),
   chat: async (message: string, brief: MissionBrief, context: MissionContextSummary) => {
     const res = await fetch("/api/chat", {
       method: "POST",

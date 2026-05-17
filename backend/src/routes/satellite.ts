@@ -2,6 +2,7 @@ import type { Hono } from "hono";
 import type { SatellitePass, SatellitePosition, SatelliteAnalysis } from "@ipb/shared";
 import { sourceTracker } from "../lib/sourceTracker.js";
 import { parseBbox, bboxCenter } from "../lib/bbox.js";
+import { cache, TTL, TtlCache } from "../lib/cache.js";
 
 const N2YO_BASE = "https://api.n2yo.com/rest/v1/satellite";
 
@@ -115,54 +116,73 @@ export function registerSatelliteRoutes(app: Hono) {
     let successCount = 0;
     let errorCount = 0;
 
-    // Fetch passes for all tracked satellites sequentially to respect rate limits.
-    // Use a small delay between calls to avoid burst throttling.
-    for (const sat of TRACKED_SATELLITES) {
-      try {
-        const passData = await fetchRadioPasses(sat.id, obsLat, obsLon, days, minEl);
-        if (passData.passes) {
-          for (const p of passData.passes) {
-            allPasses.push({
-              satId: sat.id,
-              satName: passData.info.satname || sat.name,
-              startUTC: unixToIso(p.startUTC),
-              maxUTC: unixToIso(p.maxUTC),
-              endUTC: unixToIso(p.endUTC),
-              maxElevation: p.maxEl,
-              startAzimuth: p.startAz,
-              startAzCompass: p.startAzCompass,
-              maxAzimuth: p.maxAz,
-              maxAzCompass: p.maxAzCompass,
-              endAzimuth: p.endAz,
-              endAzCompass: p.endAzCompass,
-              duration: p.endUTC - p.startUTC,
-              category: sat.category,
-            });
+    // Check cache first
+    const cacheKey = TtlCache.key("satellite", obsLat.toFixed(2), obsLon.toFixed(2), days, minEl);
+    const cached = cache.get<SatelliteAnalysis>(cacheKey);
+    if (cached) {
+      sourceTracker.mark("n2yo", "available", `cached · ${cached.passes.length} passes`);
+      return c.json(cached);
+    }
+
+    // Fetch all satellites in parallel batches of 3 to respect rate limits
+    // while being much faster than sequential.
+    const CONCURRENCY = 3;
+    for (let i = 0; i < TRACKED_SATELLITES.length; i += CONCURRENCY) {
+      const batch = TRACKED_SATELLITES.slice(i, i + CONCURRENCY);
+      const results = await Promise.allSettled(
+        batch.map(async (sat) => {
+          const passData = await fetchRadioPasses(sat.id, obsLat, obsLon, days, minEl);
+          let positions: SatellitePosition[] = [];
+          try {
+            const tleData = await fetchTle(sat.id);
+            positions = buildGroundTrack(
+              sat.id,
+              tleData.info.satname || sat.name,
+              tleData.tle,
+              new Date(),
+            );
+          } catch {
+            // Ground-track fetch is best-effort
           }
+          return { sat, passData, positions };
+        }),
+      );
+
+      for (const result of results) {
+        if (result.status === "fulfilled") {
+          const { sat, passData, positions } = result.value;
+          if (passData.passes) {
+            for (const p of passData.passes) {
+              allPasses.push({
+                satId: sat.id,
+                satName: passData.info.satname || sat.name,
+                startUTC: unixToIso(p.startUTC),
+                maxUTC: unixToIso(p.maxUTC),
+                endUTC: unixToIso(p.endUTC),
+                maxElevation: p.maxEl,
+                startAzimuth: p.startAz,
+                startAzCompass: p.startAzCompass,
+                maxAzimuth: p.maxAz,
+                maxAzCompass: p.maxAzCompass,
+                endAzimuth: p.endAz,
+                endAzCompass: p.endAzCompass,
+                duration: p.endUTC - p.startUTC,
+                category: sat.category,
+              });
+            }
+          }
+          allPositions.push(...positions);
+          successCount++;
+        } else {
+          console.warn(`[satellite] failed:`, result.reason);
+          errorCount++;
         }
-        successCount++;
-      } catch (err) {
-        console.warn(`[satellite] radiopasses failed for ${sat.name}:`, err);
-        errorCount++;
       }
 
-      // Derive recent and upcoming ground-track positions from the current TLE.
-      try {
-        const tleData = await fetchTle(sat.id);
-        allPositions.push(
-          ...buildGroundTrack(
-            sat.id,
-            tleData.info.satname || sat.name,
-            tleData.tle,
-            new Date(),
-          ),
-        );
-      } catch {
-        // Ground-track fetch is best-effort for map display.
+      // Small delay between batches to avoid rate-limit
+      if (i + CONCURRENCY < TRACKED_SATELLITES.length) {
+        await new Promise((r) => setTimeout(r, 300));
       }
-
-      // Small delay between satellites to avoid bursty rate-limit hits.
-      await new Promise((r) => setTimeout(r, 200));
     }
 
     // Sort passes chronologically.
@@ -182,6 +202,7 @@ export function registerSatelliteRoutes(app: Hono) {
       observerLon: obsLon,
       retrievedAt: new Date().toISOString(),
     };
+    cache.set(cacheKey, result, TTL.SATELLITE);
     return c.json(result);
   });
 

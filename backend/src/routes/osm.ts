@@ -4,20 +4,52 @@ import type { Feature, FeatureCollection, Geometry } from "geojson";
 import { sourceTracker } from "../lib/sourceTracker.js";
 import { parseBbox } from "../lib/bbox.js";
 import { cache, TTL, TtlCache } from "../lib/cache.js";
+import { overpassQuery } from "../lib/overpass.js";
+import type { OverpassElement } from "../lib/overpass.js";
 
-const OVERPASS_URL = "https://overpass-api.de/api/interpreter";
+/** Calculate bbox area in square degrees. */
+function bboxArea(bbox: BBox): number {
+  return (bbox[2] - bbox[0]) * (bbox[3] - bbox[1]);
+}
 
 /**
- * Overpass QL templates for the four primary IPB infrastructure categories.
- * Kept small and focused so the free Overpass instance stays under quota.
+ * Adaptive road highway filter: simplify for large bboxes to avoid Overpass 502s.
+ */
+function roadHighwayFilter(bbox: BBox): string {
+  const area = bboxArea(bbox);
+  if (area > 3.0) return "motorway|trunk|primary";
+  if (area > 1.5) return "motorway|trunk|primary|secondary|tertiary";
+  return "motorway|trunk|primary|secondary|tertiary|unclassified|residential";
+}
+
+function landuseFilter(bbox: BBox): string {
+  const area = bboxArea(bbox);
+  if (area > 1.5) return "forest|industrial|wetland|military";
+  return "forest|residential|industrial|farmland|wetland|military";
+}
+
+function waterwayFilter(bbox: BBox): string {
+  const area = bboxArea(bbox);
+  if (area > 1.5) return "river|canal";
+  return "river|stream|canal|drain";
+}
+
+/** Element cap for large-area geometry queries. */
+function geomLimit(bbox: BBox): string {
+  return bboxArea(bbox) > 1.5 ? "out geom 5000;" : "out geom;";
+}
+
+/**
+ * Overpass QL templates for the primary IPB infrastructure categories.
+ * Queries adapt to bbox size to keep Overpass under quota.
  */
 const QUERIES = {
   roads: (bbox: BBox) => `
     [out:json][timeout:60];
     (
-      way["highway"~"^(motorway|trunk|primary|secondary|tertiary|unclassified|residential)$"](${bbox[1]},${bbox[0]},${bbox[3]},${bbox[2]});
+      way["highway"~"^(${roadHighwayFilter(bbox)})$"](${bbox[1]},${bbox[0]},${bbox[3]},${bbox[2]});
     );
-    out geom;
+    ${geomLimit(bbox)}
   `,
   bridges: (bbox: BBox) => `
     [out:json][timeout:60];
@@ -25,15 +57,14 @@ const QUERIES = {
       way["bridge"="yes"](${bbox[1]},${bbox[0]},${bbox[3]},${bbox[2]});
       node["bridge"="yes"](${bbox[1]},${bbox[0]},${bbox[3]},${bbox[2]});
     );
-    out geom;
+    ${geomLimit(bbox)}
   `,
-  /** Highway segments tagged `tunnel=yes` (same road classes as `roads` for comparable load). */
   tunnels: (bbox: BBox) => `
     [out:json][timeout:25];
     (
-      way["tunnel"="yes"]["highway"~"^(motorway|trunk|primary|secondary|tertiary|unclassified|residential)$"](${bbox[1]},${bbox[0]},${bbox[3]},${bbox[2]});
+      way["tunnel"="yes"]["highway"~"^(${roadHighwayFilter(bbox)})$"](${bbox[1]},${bbox[0]},${bbox[3]},${bbox[2]});
     );
-    out geom;
+    ${geomLimit(bbox)}
   `,
   infrastructure: (bbox: BBox) => `
     [out:json][timeout:60];
@@ -44,34 +75,32 @@ const QUERIES = {
       node["aeroway"="aerodrome"](${bbox[1]},${bbox[0]},${bbox[3]},${bbox[2]});
       way["aeroway"="aerodrome"](${bbox[1]},${bbox[0]},${bbox[3]},${bbox[2]});
       node["man_made"="communications_tower"](${bbox[1]},${bbox[0]},${bbox[3]},${bbox[2]});
+      node["amenity"="drinking_water"](${bbox[1]},${bbox[0]},${bbox[3]},${bbox[2]});
+      node["man_made"~"^(water_tower|water_works|reservoir_covered)$"](${bbox[1]},${bbox[0]},${bbox[3]},${bbox[2]});
+      node["military"~"^(barracks|bunker|danger_area|naval_base|airfield|range|checkpoint)$"](${bbox[1]},${bbox[0]},${bbox[3]},${bbox[2]});
+      way["military"~"^(barracks|danger_area|naval_base|airfield|range)$"](${bbox[1]},${bbox[0]},${bbox[3]},${bbox[2]});
     );
     out center;
   `,
   landuse: (bbox: BBox) => `
     [out:json][timeout:60];
     (
-      way["landuse"~"^(forest|residential|industrial|farmland|wetland|military)$"](${bbox[1]},${bbox[0]},${bbox[3]},${bbox[2]});
+      way["landuse"~"^(${landuseFilter(bbox)})$"](${bbox[1]},${bbox[0]},${bbox[3]},${bbox[2]});
       way["natural"~"^(water|wood|wetland|bare_rock)$"](${bbox[1]},${bbox[0]},${bbox[3]},${bbox[2]});
     );
-    out geom;
+    ${geomLimit(bbox)}
+  `,
+  waterways: (bbox: BBox) => `
+    [out:json][timeout:60];
+    (
+      way["waterway"~"^(${waterwayFilter(bbox)})$"](${bbox[1]},${bbox[0]},${bbox[3]},${bbox[2]});
+      relation["waterway"="river"](${bbox[1]},${bbox[0]},${bbox[3]},${bbox[2]});
+    );
+    ${geomLimit(bbox)}
   `,
 } as const;
 
-type OverpassElement = {
-  type: "node" | "way" | "relation";
-  id: number;
-  lat?: number;
-  lon?: number;
-  center?: { lat: number; lon: number };
-  geometry?: { lat: number; lon: number }[];
-  tags?: Record<string, string>;
-};
-
-type OverpassResponse = {
-  elements: OverpassElement[];
-};
-
-function overpassToGeoJson(data: OverpassResponse): Feature<Geometry>[] {
+function overpassToGeoJson(data: { elements: OverpassElement[] }): Feature<Geometry>[] {
   const features: Feature<Geometry>[] = [];
   for (const el of data.elements) {
     if (el.type === "node" && el.lat != null && el.lon != null) {
@@ -83,13 +112,19 @@ function overpassToGeoJson(data: OverpassResponse): Feature<Geometry>[] {
       });
     } else if (el.type === "way" && el.geometry?.length) {
       const coords = el.geometry.map((p) => [p.lon, p.lat]);
-      // Closed ways = polygons when first==last; for simplicity treat all as LineString.
-      // Land-use polygons are still useful as outlines for the hackathon demo.
+      // Detect closed ways (first === last coordinate) → return as Polygon so
+      // deck.gl GeoJsonLayer can fill them. Open ways (roads, waterways) stay as LineString.
+      const isClosed =
+        coords.length >= 4 &&
+        coords[0][0] === coords[coords.length - 1][0] &&
+        coords[0][1] === coords[coords.length - 1][1];
       features.push({
         type: "Feature",
         id: `way/${el.id}`,
         properties: { osm_id: el.id, osm_type: "way", ...(el.tags ?? {}) },
-        geometry: { type: "LineString", coordinates: coords },
+        geometry: isClosed
+          ? { type: "Polygon", coordinates: [coords] }
+          : { type: "LineString", coordinates: coords },
       });
     } else if (el.type === "way" && el.center) {
       // `out center` returns centroid instead of full geometry — treat as Point.
@@ -102,35 +137,6 @@ function overpassToGeoJson(data: OverpassResponse): Feature<Geometry>[] {
     }
   }
   return features;
-}
-
-async function fetchOverpass(query: string): Promise<OverpassResponse> {
-  // Retry with exponential backoff on 429 / 502 / 504.
-  let lastErr: Error | null = null;
-  for (let attempt = 0; attempt < 3; attempt++) {
-    if (attempt > 0) await new Promise((r) => setTimeout(r, 1000 * attempt));
-    try {
-      const res = await fetch(OVERPASS_URL, {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/x-www-form-urlencoded",
-          Accept: "application/json",
-          "User-Agent": "ipb-automation/0.1 (61N hackathon)",
-        },
-        body: `data=${encodeURIComponent(query)}`,
-        signal: AbortSignal.timeout(90_000),
-      });
-      if (res.status === 429 || res.status === 502 || res.status === 504) {
-        lastErr = new Error(`Overpass HTTP ${res.status}`);
-        continue;
-      }
-      if (!res.ok) throw new Error(`Overpass HTTP ${res.status}`);
-      return (await res.json()) as OverpassResponse;
-    } catch (err) {
-      lastErr = err instanceof Error ? err : new Error(String(err));
-    }
-  }
-  throw lastErr ?? new Error("Overpass fetch failed");
 }
 
 export function registerOsmRoutes(app: Hono) {
@@ -154,7 +160,7 @@ export function registerOsmRoutes(app: Hono) {
         return c.json(cached);
       }
 
-      const raw = await fetchOverpass(QUERIES[layer](bbox));
+      const raw = await overpassQuery(QUERIES[layer](bbox));
       const features = overpassToGeoJson(raw);
       sourceTracker.mark(
         "osm-overpass",

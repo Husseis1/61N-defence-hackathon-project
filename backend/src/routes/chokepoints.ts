@@ -159,7 +159,7 @@ export function registerChokepointRoutes(app: Hono) {
         fallbackUsed,
       );
 
-      cache.set(cacheKey, analysis, TTL.TERRAIN);
+      cache.set(cacheKey, analysis, TTL.CHOKEPOINTS);
       return c.json(analysis);
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);

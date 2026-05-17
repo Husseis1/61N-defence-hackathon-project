@@ -38,6 +38,7 @@ out center;`;
       "User-Agent": "ipb-automation/0.1",
     },
     body: `data=${encodeURIComponent(query)}`,
+    signal: AbortSignal.timeout(35_000),
   });
   if (!res.ok) throw new Error(`Overpass HTTP ${res.status}`);
 

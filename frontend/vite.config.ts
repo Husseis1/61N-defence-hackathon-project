@@ -14,4 +14,17 @@ export default defineConfig({
       },
     },
   },
+  build: {
+    rollupOptions: {
+      output: {
+        manualChunks: {
+          maplibre: ["maplibre-gl"],
+          deckgl: ["@deck.gl/core", "@deck.gl/layers", "@deck.gl/mapbox", "@deck.gl/aggregation-layers", "@deck.gl/extensions"],
+          turf: ["@turf/turf"],
+          react: ["react", "react-dom"],
+        },
+      },
+    },
+    sourcemap: false,
+  },
 });

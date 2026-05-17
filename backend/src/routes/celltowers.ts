@@ -12,20 +12,61 @@ function getOpenCellKey(): string {
   return process.env.API_KEY_OPENCELL ?? "";
 }
 
-/** Finnish operator names by MNC (MCC 244). */
-const FINNISH_OPERATORS: Record<number, string> = {
-  1: "Elisa",
-  3: "DNA",
-  5: "Telia",
-  7: "Nokia (test)",
-  9: "Finnet",
-  10: "TDC",
-  12: "DNA",
-  14: "Ålands Mobiltelefon",
-  21: "Elisa",
-  29: "Scnl Truphone",
-  91: "Telia",
-};
+// ---------------------------------------------------------------------------
+// Country / MCC configuration
+// ---------------------------------------------------------------------------
+
+interface MccConfig {
+  mcc: number;
+  country: string;
+  bbox: BBox;
+  operators: Record<number, string>;
+}
+
+const MCC_CONFIGS: MccConfig[] = [
+  {
+    mcc: 244,
+    country: "Finland",
+    bbox: [19.0, 59.5, 31.7, 70.1],
+    operators: {
+      1: "Elisa", 3: "DNA", 5: "Telia", 7: "Nokia (test)", 9: "Finnet",
+      10: "TDC", 12: "DNA", 14: "Ålands Mobiltelefon", 21: "Elisa", 29: "Scnl Truphone", 91: "Telia",
+    },
+  },
+  {
+    mcc: 248,
+    country: "Estonia",
+    bbox: [21.5, 57.5, 28.2, 59.7],
+    operators: { 1: "Telia", 2: "Elisa", 3: "Tele2" },
+  },
+  {
+    mcc: 240,
+    country: "Sweden",
+    bbox: [11.0, 55.3, 24.2, 69.1],
+    operators: { 1: "Telia", 2: "3/Hi3G", 7: "Tele2", 8: "Telenor" },
+  },
+  {
+    mcc: 250,
+    country: "Russia",
+    bbox: [27.0, 41.0, 45.0, 82.0],
+    operators: { 1: "MTS", 2: "MegaFon", 20: "T2/Tele2", 99: "Beeline" },
+  },
+  {
+    mcc: 250,
+    country: "Russia (Kaliningrad)",
+    bbox: [19.0, 54.0, 23.5, 55.5],
+    operators: { 1: "MTS", 2: "MegaFon", 20: "T2/Tele2", 99: "Beeline" },
+  },
+  {
+    mcc: 255,
+    country: "Ukraine",
+    bbox: [22.0, 44.3, 40.3, 52.4],
+    operators: {
+      1: "Vodafone UA", 3: "Kyivstar", 5: "Vodafone UA", 6: "lifecell",
+      7: "lifecell", 23: "3mob", 50: "Vodafone UA", 67: "Kyivstar", 68: "Kyivstar",
+    },
+  },
+];
 
 /** Typical coverage radius by radio type (metres) when API returns 0 or very small range. */
 const DEFAULT_RANGE: Record<RadioType, number> = {
@@ -38,92 +79,111 @@ const DEFAULT_RANGE: Record<RadioType, number> = {
 };
 
 function resolveOperator(mcc: number, mnc: number): string | undefined {
-  if (mcc === 244) return FINNISH_OPERATORS[mnc];
-  return undefined;
+  const cfg = MCC_CONFIGS.find((c) => c.mcc === mcc);
+  return cfg?.operators[mnc];
 }
 
 // ---------------------------------------------------------------------------
-// Bulk Finland tower cache (MCC 244)
+// Per-MCC bulk tower cache
 // ---------------------------------------------------------------------------
 
-/** Generous Finland bounding box. */
-const FINLAND_BBOX: BBox = [19.0, 59.5, 31.7, 70.1];
-
-/** In-memory cache of every Finnish cell tower. */
-let finlandTowers: CellTower[] | null = null;
-/** Promise guard so concurrent requests don't trigger parallel downloads. */
-let finlandFetchPromise: Promise<CellTower[]> | null = null;
-
-function bboxInsideFinland(bbox: BBox): boolean {
-  return (
-    bbox[0] >= FINLAND_BBOX[0] &&
-    bbox[1] >= FINLAND_BBOX[1] &&
-    bbox[2] <= FINLAND_BBOX[2] &&
-    bbox[3] <= FINLAND_BBOX[3]
-  );
-}
-
-// Cache dir: backend/.cache (resolve relative to this source file)
 const __dirname = fileURLToPath(new URL(".", import.meta.url));
 const CACHE_DIR = join(__dirname, "..", "..", ".cache");
-const CACHE_FILE = join(CACHE_DIR, "opencellid_244.csv.gz");
 const MAX_AGE_MS = 30 * 24 * 60 * 60 * 1000; // 30 days
-console.log(`[celltowers] Cache path: ${CACHE_FILE}`);
+console.log(`[celltowers] Cache dir: ${CACHE_DIR}`);
 
-/** Check if the cached file exists and is fresh (< 30 days old). */
-function cachedFileIsFresh(): boolean {
+/** In-memory cache of towers per MCC. */
+const towersByMcc = new Map<number, CellTower[]>();
+/** Promise guard per MCC so concurrent requests don't trigger parallel downloads. */
+const fetchPromises = new Map<number, Promise<CellTower[]>>();
+
+function cacheFilePath(mcc: number): string {
+  return join(CACHE_DIR, `opencellid_${mcc}.csv.gz`);
+}
+
+function cachedFileIsFresh(mcc: number): boolean {
   try {
-    const st = statSync(CACHE_FILE);
+    const st = statSync(cacheFilePath(mcc));
     return Date.now() - st.mtimeMs < MAX_AGE_MS;
   } catch {
     return false;
   }
 }
 
-/**
- * Load the full MCC 244 (Finland) dataset.
- * Uses a local .cache file to avoid re-downloading on every server restart.
- * Re-downloads if the file is missing or older than 30 days.
- */
-async function loadFinlandTowers(): Promise<CellTower[]> {
-  if (finlandTowers) return finlandTowers;
-  if (finlandFetchPromise) return finlandFetchPromise;
+function parseCsvToTowers(csv: string): CellTower[] {
+  const lines = csv.split("\n");
+  const towers: CellTower[] = [];
+  for (let i = 1; i < lines.length; i++) {
+    const line = lines[i];
+    if (!line || line.length < 10) continue;
+    const c = line.split(",");
+    if (c.length < 14) continue;
 
-  finlandFetchPromise = (async () => {
+    const radio = c[0] as RadioType;
+    const mcc = parseInt(c[1], 10);
+    const mnc = parseInt(c[2], 10);
+    const lac = parseInt(c[3], 10);
+    const cellId = parseInt(c[4], 10);
+    const lon = parseFloat(c[6]);
+    const lat = parseFloat(c[7]);
+    const rawRange = parseInt(c[8], 10);
+    const samples = parseInt(c[9], 10);
+    const avgSignal = parseInt(c[13], 10);
+
+    if (Number.isNaN(lat) || Number.isNaN(lon)) continue;
+
+    const range = rawRange > 50 ? rawRange : DEFAULT_RANGE[radio] ?? 3000;
+
+    towers.push({
+      lat, lon, radio, range, mcc, mnc, lac, cellId, samples,
+      averageSignalStrength: !Number.isNaN(avgSignal) && avgSignal !== 0 ? avgSignal : undefined,
+      operator: resolveOperator(mcc, mnc),
+    });
+  }
+  return towers;
+}
+
+async function loadTowersForMcc(mcc: number): Promise<CellTower[]> {
+  const existing = towersByMcc.get(mcc);
+  if (existing) return existing;
+
+  const running = fetchPromises.get(mcc);
+  if (running) return running;
+
+  const promise = (async () => {
     let compressed: Buffer;
+    const filePath = cacheFilePath(mcc);
 
-    if (cachedFileIsFresh()) {
-      console.log("[celltowers] Loading Finland towers from cached file …");
-      compressed = readFileSync(CACHE_FILE);
+    if (cachedFileIsFresh(mcc)) {
+      console.log(`[celltowers] Loading MCC ${mcc} from cached file …`);
+      compressed = readFileSync(filePath);
     } else {
       const key = getOpenCellKey();
       if (!key) throw new Error("API_KEY_OPENCELL not configured");
 
-      console.log("[celltowers] Downloading Finland bulk dataset (MCC 244) …");
-      const url = `https://opencellid.org/ocid/downloads?token=${encodeURIComponent(key)}&type=mcc&file=244.csv.gz`;
+      console.log(`[celltowers] Downloading bulk dataset (MCC ${mcc}) …`);
+      const url = `https://opencellid.org/ocid/downloads?token=${encodeURIComponent(key)}&type=mcc&file=${mcc}.csv.gz`;
       const res = await fetch(url, {
         headers: { "User-Agent": "ipb-automation/0.1 (61N hackathon)" },
         signal: AbortSignal.timeout(120_000),
       });
 
       if (!res.ok) {
-        throw new Error(`Bulk download failed: HTTP ${res.status} ${res.statusText}`);
+        throw new Error(`Bulk download failed for MCC ${mcc}: HTTP ${res.status} ${res.statusText}`);
       }
 
-      const ct = res.headers.get("content-type") ?? "";
       compressed = Buffer.from(await res.arrayBuffer());
 
       const isGzip = compressed.length >= 2 && compressed[0] === 0x1f && compressed[1] === 0x8b;
       if (!isGzip) {
         const body = compressed.toString("utf-8").slice(0, 500);
-        throw new Error(`OpenCellID returned non-gzip response (content-type: ${ct}, length: ${compressed.length}): ${body}`);
+        throw new Error(`OpenCellID returned non-gzip for MCC ${mcc} (length: ${compressed.length}): ${body}`);
       }
 
-      // Persist to disk for future runs
       try {
         mkdirSync(CACHE_DIR, { recursive: true });
-        writeFileSync(CACHE_FILE, compressed);
-        console.log(`[celltowers] Cached download to ${CACHE_FILE}`);
+        writeFileSync(filePath, compressed);
+        console.log(`[celltowers] Cached MCC ${mcc} to ${filePath}`);
       } catch (err) {
         console.warn("[celltowers] Failed to write cache file:", err instanceof Error ? err.message : err);
       }
@@ -133,61 +193,34 @@ async function loadFinlandTowers(): Promise<CellTower[]> {
     try {
       csv = gunzipSync(compressed).toString("utf-8");
     } catch (err) {
-      throw new Error(`Failed to decompress OpenCellID data (length: ${compressed.length}): ${err instanceof Error ? err.message : String(err)}`);
+      throw new Error(`Failed to decompress MCC ${mcc} data: ${err instanceof Error ? err.message : String(err)}`);
     }
 
-    // CSV columns: radio,mcc,net,area,cell,unit,lon,lat,range,samples,changeable,created,updated,averageSignal
-    const lines = csv.split("\n");
-    const towers: CellTower[] = [];
-
-    for (let i = 1; i < lines.length; i++) {
-      const line = lines[i];
-      if (!line || line.length < 10) continue;
-      const c = line.split(",");
-      if (c.length < 14) continue;
-
-      const radio = c[0] as RadioType;
-      const mcc = parseInt(c[1], 10);
-      const mnc = parseInt(c[2], 10);
-      const lac = parseInt(c[3], 10);
-      const cellId = parseInt(c[4], 10);
-      const lon = parseFloat(c[6]);
-      const lat = parseFloat(c[7]);
-      const rawRange = parseInt(c[8], 10);
-      const samples = parseInt(c[9], 10);
-      const avgSignal = parseInt(c[13], 10);
-
-      if (Number.isNaN(lat) || Number.isNaN(lon)) continue;
-
-      const range = rawRange > 50 ? rawRange : DEFAULT_RANGE[radio] ?? 3000;
-
-      towers.push({
-        lat,
-        lon,
-        radio,
-        range,
-        mcc,
-        mnc,
-        lac,
-        cellId,
-        samples,
-        averageSignalStrength: !Number.isNaN(avgSignal) && avgSignal !== 0 ? avgSignal : undefined,
-        operator: resolveOperator(mcc, mnc),
-      });
-    }
-
-    console.log(`[celltowers] Loaded ${towers.length} Finnish towers into memory`);
-    finlandTowers = towers;
+    const towers = parseCsvToTowers(csv);
+    console.log(`[celltowers] Loaded ${towers.length} towers for MCC ${mcc}`);
+    towersByMcc.set(mcc, towers);
     return towers;
   })();
 
+  fetchPromises.set(mcc, promise);
   try {
-    return await finlandFetchPromise;
+    return await promise;
   } catch (err) {
-    // Allow retry on next request
-    finlandFetchPromise = null;
+    fetchPromises.delete(mcc);
     throw err;
   }
+}
+
+// ---------------------------------------------------------------------------
+// Helpers
+// ---------------------------------------------------------------------------
+
+function bboxesOverlap(a: BBox, b: BBox): boolean {
+  return a[0] <= b[2] && a[2] >= b[0] && a[1] <= b[3] && a[3] >= b[1];
+}
+
+function getMccsForBbox(bbox: BBox): MccConfig[] {
+  return MCC_CONFIGS.filter((cfg) => bboxesOverlap(bbox, cfg.bbox));
 }
 
 function filterByBbox(towers: CellTower[], bbox: BBox): CellTower[] {
@@ -210,7 +243,6 @@ export function registerCellTowerRoutes(app: Hono) {
     }
 
     try {
-      // Per-bbox analysis cache (avoids re-filtering + re-computing breakdown)
       const cacheKey = TtlCache.key("celltowers", c.req.query("bbox"));
       const cached = cache.get<CellTowerAnalysis>(cacheKey);
       if (cached) {
@@ -218,40 +250,61 @@ export function registerCellTowerRoutes(app: Hono) {
         return c.json(cached);
       }
 
-      // Load all Finland towers once (bulk CSV download), then filter by bbox
-      let towers: CellTower[];
-      if (bboxInsideFinland(bbox)) {
-        const all = await loadFinlandTowers();
-        towers = filterByBbox(all, bbox);
-      } else {
-        // Non-Finland fallback: shouldn't happen for this hackathon, but be safe
-        sourceTracker.mark("opencellid", "unavailable", "Only Finland data is supported");
-        return c.json({ error: "Only Finland bboxes are supported" }, 400);
+      // Find which MCCs overlap the query bbox
+      const mccs = getMccsForBbox(bbox);
+      if (mccs.length === 0) {
+        sourceTracker.mark("opencellid", "partial", "No supported country for this bbox");
+        const empty: CellTowerAnalysis = {
+          towers: [], totalCount: 0, radioBreakdown: {}, avgRangeM: 0,
+          source: "opencellid (no coverage)", retrievedAt: new Date().toISOString(),
+        };
+        return c.json(empty);
+      }
+
+      // Load towers from all matching MCCs in parallel
+      const allTowers: CellTower[] = [];
+      const loadResults = await Promise.allSettled(mccs.map((cfg) => loadTowersForMcc(cfg.mcc)));
+      for (const result of loadResults) {
+        if (result.status === "fulfilled") {
+          allTowers.push(...filterByBbox(result.value, bbox));
+        }
       }
 
       const radioBreakdown: Record<string, number> = {};
       let totalRange = 0;
-      for (const t of towers) {
+      for (const t of allTowers) {
         radioBreakdown[t.radio] = (radioBreakdown[t.radio] ?? 0) + 1;
         totalRange += t.range;
       }
 
+      // Cap towers sent to the frontend to keep JSON payload reasonable.
+      // Prefer LTE/NR towers over GSM for display; keep all for statistics.
+      const MAX_TOWERS = 5000;
+      let displayTowers = allTowers;
+      if (allTowers.length > MAX_TOWERS) {
+        // Priority: NR > LTE > UMTS > GSM > others
+        const priority: Record<string, number> = { NR: 0, LTE: 1, UMTS: 2, GSM: 3 };
+        displayTowers = [...allTowers]
+          .sort((a, b) => (priority[a.radio] ?? 4) - (priority[b.radio] ?? 4))
+          .slice(0, MAX_TOWERS);
+      }
+
       const analysis: CellTowerAnalysis = {
-        towers,
-        totalCount: towers.length,
+        towers: displayTowers,
+        totalCount: allTowers.length,
         radioBreakdown,
-        avgRangeM: towers.length > 0 ? Math.round(totalRange / towers.length) : 0,
-        source: "opencellid",
+        avgRangeM: allTowers.length > 0 ? Math.round(totalRange / allTowers.length) : 0,
+        source: `opencellid (MCC: ${mccs.map((c) => c.mcc).join(", ")})`,
         retrievedAt: new Date().toISOString(),
       };
 
       sourceTracker.mark(
         "opencellid",
-        towers.length > 0 ? "available" : "partial",
-        `${towers.length} towers (${Object.entries(radioBreakdown).map(([k, v]) => `${k}:${v}`).join(", ")})`,
+        allTowers.length > 0 ? "available" : "partial",
+        `${allTowers.length} towers (${Object.entries(radioBreakdown).map(([k, v]) => `${k}:${v}`).join(", ")})`,
       );
 
-      cache.set(cacheKey, analysis, TTL.TERRAIN);
+      cache.set(cacheKey, analysis, TTL.CELLTOWERS);
       return c.json(analysis);
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);

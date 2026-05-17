@@ -13,6 +13,8 @@ declare module "@mapbox/mapbox-gl-draw" {
     };
     styles?: object[];
     defaultMode?: string;
+    /** Pass the GL library instance when using MapLibre instead of Mapbox GL JS. */
+    mapboxgl?: unknown;
   }
 
   interface DrawEvent {
